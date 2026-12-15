@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#14223D"/>
+      <stop offset="55%" stop-color="#0E172A"/>
+      <stop offset="100%" stop-color="#09101E"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F6CE7B"/>
+      <stop offset="50%" stop-color="#DDA03A"/>
+      <stop offset="100%" stop-color="#B8791F"/>
+    </linearGradient>
+    <linearGradient id="softGold" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#F6CE7B" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#B8791F" stop-opacity="0.06"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded app tile background -->
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+
+  <!-- Subtle inner border -->
+  <rect x="26" y="26" width="460" height="460" rx="90" fill="none" stroke="url(#gold)" stroke-width="4" stroke-opacity="0.32"/>
+
+  <!-- Subtle studio spotlight glow -->
+  <circle cx="256" cy="204" r="138" fill="url(#softGold)"/>
+
+  <!-- Cinematic Frame + Play / Quill Emblem -->
+  <g transform="translate(256, 198)">
+    <!-- Outer film/story diamond-rounded frame -->
+    <rect x="-86" y="-74" width="172" height="148" rx="34" fill="#101B33" stroke="url(#gold)" stroke-width="10"/>
+    <!-- Film sprocket accents on sides -->
+    <rect x="-66" y="-44" width="10" height="18" rx="5" fill="#DDA03A" opacity="0.55"/>
+    <rect x="-66" y="-9" width="10" height="18" rx="5" fill="#DDA03A" opacity="0.55"/>
+    <rect x="-66" y="26" width="10" height="18" rx="5" fill="#DDA03A" opacity="0.55"/>
+    <rect x="56" y="-44" width="10" height="18" rx="5" fill="#DDA03A" opacity="0.55"/>
+    <rect x="56" y="-9" width="10" height="18" rx="5" fill="#DDA03A" opacity="0.55"/>
+    <rect x="56" y="26" width="10" height="18" rx="5" fill="#DDA03A" opacity="0.55"/>
+    <!-- Golden Play Triangle (centered optically) -->
+    <path d="M -22 -36 L 38 0 L -22 36 Z" fill="url(#gold)" stroke="url(#gold)" stroke-width="8" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Arabic Brand Wordmark: أسوة -->
+  <text x="256" y="395" text-anchor="middle" direction="rtl"
+        font-family="DejaVu Sans, Tajawal, Cairo, sans-serif"
+        font-weight="700" font-size="92" fill="url(#gold)" letter-spacing="1">أسوة</text>
+</svg>
