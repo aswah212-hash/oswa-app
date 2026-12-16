@@ -11,6 +11,7 @@ window.OswaStore = (() => {
     { id: 'filming', label: 'تصوير' },
     { id: 'editing', label: 'مونتاج' },
     { id: 'ready', label: 'جاهز للنشر' },
+    { id: 'scheduled', label: 'مجدول' },
     { id: 'published', label: 'نُشر' }
   ];
 
@@ -260,6 +261,7 @@ window.OswaStore = (() => {
         pinHash: '',
         teleprompterSpeed: 38,
         teleprompterFontSize: 30,
+        youtubeClientId: '',
         ...(parsed && parsed.settings ? parsed.settings : {})
       },
       series: Array.isArray(parsed && parsed.series) ? parsed.series : [],
@@ -547,7 +549,8 @@ window.OswaStore = (() => {
           theme: state.settings.theme,
           wpm: state.settings.wpm,
           teleprompterSpeed: state.settings.teleprompterSpeed,
-          teleprompterFontSize: state.settings.teleprompterFontSize
+          teleprompterFontSize: state.settings.teleprompterFontSize,
+          youtubeClientId: state.settings.youtubeClientId || ''
         },
         series: state.series,
         projects: state.projects,

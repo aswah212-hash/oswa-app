@@ -380,7 +380,7 @@ window.OswaSections = (() => {
                   ${idea.notes ? `<p class="muted" style="margin:0 0 10px;white-space:pre-wrap;">${U().escapeHtml(idea.notes)}</p>` : ''}
                   <div class="row-between" style="margin-top:8px;">
                     <button type="button" class="btn btn-primary btn-sm" data-convert-idea="${idea.id}">
-                      تحويل لمشروع ←
+                      ابدأ السكريبت ←
                     </button>
                     <div class="row">
                       <button type="button" class="btn btn-secondary btn-xs" data-edit-idea="${idea.id}">تعديل</button>
@@ -427,8 +427,8 @@ window.OswaSections = (() => {
       btn.addEventListener('click', () => {
         const proj = S().convertIdeaToProject(btn.dataset.convertIdea);
         if (proj) {
-          U().toast('تم تحويل الفكرة إلى مشروع جديد!', 'success');
-          window.OswaApp.openWorkspace(proj.id);
+          U().toast('تم تحويل الفكرة لمشروع في مرحلة «سكريبت»!', 'success');
+          window.OswaApp.openWorkspace(proj.id, 'script');
         }
       });
     });
@@ -707,7 +707,7 @@ window.OswaSections = (() => {
                 .filter(p => p.seriesId === sr.id)
                 .sort((a, b) => (Number(a.episodeNumber) || 999) - (Number(b.episodeNumber) || 999));
               const totalTarget = Math.max(Number(sr.targetCount) || 1, linked.length);
-              const completed = linked.filter(p => p.stage === 'published' || p.stage === 'ready').length;
+              const completed = linked.filter(p => p.stage === 'published' || p.stage === 'scheduled' || p.stage === 'ready').length;
               const pct = Math.round((completed / totalTarget) * 100);
 
               return `
@@ -1128,6 +1128,35 @@ window.OswaSections = (() => {
           </div>
         </section>
 
+        <!-- YouTube Channel Connection -->
+        <section class="stack-sm">
+          <strong style="font-size:0.92rem;color:var(--accent);">ربط قناة يوتيوب (YouTube Data API v3)</strong>
+          <div class="card stack-sm" style="margin-top:0;">
+            <div class="row-between">
+              <span>حالة الربط</span>
+              <span class="badge ${window.OswaYouTube && window.OswaYouTube.isSignedIn() ? 'badge-success' : 'badge-neutral'}" id="set-yt-status-badge">
+                ${!(window.OswaYouTube ? window.OswaYouTube.isOnline() : navigator.onLine !== false)
+                  ? 'غير متصل بالإنترنت'
+                  : (window.OswaYouTube && window.OswaYouTube.isSignedIn() ? 'متصل بحساب يوتيوب' : 'غير متصل')
+                }
+              </span>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="set-yt-client-id">Google OAuth Client ID</label>
+              <input type="text" class="input input-sm input-ltr" id="set-yt-client-id" value="${U().escapeHtml(settings.youtubeClientId || '')}" placeholder="1234567890-xxxx.apps.googleusercontent.com" style="text-align:left;">
+              <span class="form-hint">يُحفظ محلياً في المتصفح (localStorage) بصلاحية رفع الفيديوهات فقط (youtube.upload).</span>
+            </div>
+            <div class="row-wrap">
+              <button type="button" class="btn btn-secondary btn-sm" id="set-yt-save-client">حفظ الـ Client ID</button>
+              <button type="button" class="btn btn-primary btn-sm" id="set-yt-signin">تسجيل الدخول بحساب يوتيوب</button>
+              ${window.OswaYouTube && window.OswaYouTube.isSignedIn()
+                ? `<button type="button" class="btn btn-danger btn-sm" id="set-yt-signout">تسجيل الخروج</button>`
+                : ''
+              }
+            </div>
+          </div>
+        </section>
+
         <!-- Backup & Restore -->
         <section class="stack-sm">
           <strong style="font-size:0.92rem;color:var(--accent);">النسخ الاحتياطي (محلي + Google Drive)</strong>
@@ -1166,6 +1195,10 @@ window.OswaSections = (() => {
               <span>• صور وفيديو: ${U().formatBytes(stats.byCategory.visual.bytes)} (${stats.byCategory.visual.count})</span>
               <span>• تعليق صوتي: ${U().formatBytes(stats.byCategory.voiceover.bytes)} (${stats.byCategory.voiceover.count})</span>
               <span>• مؤثرات: ${U().formatBytes(stats.byCategory.sfx.bytes)} (${stats.byCategory.sfx.count})</span>
+              ${stats.byCategory.youtube && stats.byCategory.youtube.count > 0
+                ? `<span>• جاهز ليوتيوب: ${U().formatBytes(stats.byCategory.youtube.bytes)} (${stats.byCategory.youtube.count})</span>`
+                : ''
+              }
             </div>
             ${quotaLine ? `<div class="muted" style="font-size:0.72rem;">${quotaLine}</div>` : ''}
 
@@ -1211,6 +1244,60 @@ window.OswaSections = (() => {
         lockNowBtn.addEventListener('click', () => {
           closeModal();
           showPinLockScreen();
+        });
+      }
+
+      // YouTube OAuth Settings Handlers
+      const ytClientInput = body.querySelector('#set-yt-client-id');
+      const saveYtClient = () => {
+        const val = ytClientInput ? ytClientInput.value.trim() : '';
+        S().updateSettings({ youtubeClientId: val });
+        return val;
+      };
+      const ytSaveBtn = body.querySelector('#set-yt-save-client');
+      if (ytSaveBtn) {
+        ytSaveBtn.addEventListener('click', () => {
+          saveYtClient();
+          U().toast('تم حفظ Google OAuth Client ID بنجاح', 'success');
+          if (window.OswaWorkspace && window.OswaWorkspace.getCurrentProjectId()) {
+            // Keep workspace Publish tab synced if currently open
+            const openId = window.OswaWorkspace.getCurrentProjectId();
+            if (document.getElementById('yt-publish-card')) {
+              window.OswaWorkspace.open(openId, 'publish');
+            }
+          }
+        });
+      }
+      if (ytClientInput) {
+        ytClientInput.addEventListener('change', () => saveYtClient());
+      }
+
+      const ytSignInBtn = body.querySelector('#set-yt-signin');
+      if (ytSignInBtn && window.OswaYouTube) {
+        ytSignInBtn.addEventListener('click', async () => {
+          const cid = saveYtClient();
+          if (!cid) {
+            U().toast('يرجى إدخال Google OAuth Client ID أولاً', 'error');
+            return;
+          }
+          try {
+            ytSignInBtn.disabled = true;
+            await window.OswaYouTube.signIn(cid, 'consent');
+            U().toast('تم تسجيل الدخول بحساب يوتيوب بنجاح!', 'success');
+            openSettingsModal();
+          } catch (err) {
+            ytSignInBtn.disabled = false;
+            U().toast(err.message || 'تعذّر تسجيل الدخول بحساب يوتيوب', 'error');
+          }
+        });
+      }
+
+      const ytSignOutBtn = body.querySelector('#set-yt-signout');
+      if (ytSignOutBtn && window.OswaYouTube) {
+        ytSignOutBtn.addEventListener('click', () => {
+          window.OswaYouTube.signOut();
+          U().toast('تم فصل حساب يوتيوب من الجلسة الحالية', 'info');
+          openSettingsModal();
         });
       }
 

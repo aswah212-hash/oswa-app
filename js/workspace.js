@@ -114,6 +114,24 @@ window.OswaWorkspace = (() => {
     return mediaRecords.filter(m => m.category === 'sfx');
   }
 
+  function getYtVideo() {
+    return mediaRecords.find(m => m.category === 'yt_video') || null;
+  }
+
+  function getYtThumb() {
+    return mediaRecords.find(m => m.category === 'yt_thumb') || null;
+  }
+
+  function advanceStageAndTab(stageId, nextTab, toastMsg) {
+    const fresh = getProject();
+    if (!fresh) return;
+    S().updateProject(fresh.id, { stage: stageId });
+    if (nextTab) currentTab = nextTab;
+    U().toast(toastMsg, 'success');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    render();
+  }
+
   function getActiveVoiceover(project) {
     const vos = getVoiceovers();
     if (vos.length === 0) return null;
@@ -350,23 +368,44 @@ window.OswaWorkspace = (() => {
             <textarea class="textarea" id="sc-notes" data-script-key="filmingNotes" placeholder="زوايا التصوير، الإضاءة، الانتقالات، نبرة الصوت...">${U().escapeHtml(project.script.filmingNotes)}</textarea>
           </div>
         </div>
+
+        <div class="pipeline-next-bar">
+          <button type="button" class="btn btn-primary btn-block btn-wrap" id="btn-next-stage-script">
+            انتهيت من السكريبت ← الانتقال للوسائط والتصوير
+          </button>
+        </div>
       </div>
     `;
 
-    // Live autosave + live word/duration counter
+    // Live autosave + live word/duration counter + auto-transition idea -> script
     container.querySelectorAll('[data-script-key]').forEach(el => {
       el.addEventListener('input', () => {
         const key = el.dataset.scriptKey;
         const fresh = getProject();
         if (!fresh) return;
         const nextScript = { ...fresh.script, [key]: el.value };
-        const updated = S().updateProject(fresh.id, { script: nextScript });
+        const patch = { script: nextScript };
+        let autoMoved = false;
+        if (fresh.stage === 'idea' && el.value.trim().length > 0) {
+          patch.stage = 'script';
+          autoMoved = true;
+        }
+        const updated = S().updateProject(fresh.id, patch);
+        if (autoMoved) {
+          const stageSel = document.getElementById('ws-stage-select');
+          if (stageSel) stageSel.value = 'script';
+          U().toast('تم نقل المشروع تلقائياً إلى مرحلة «سكريبت»', 'success');
+        }
         const st = S().getProjectScriptStats(updated);
         const wcEl = document.getElementById('script-word-count');
         const durEl = document.getElementById('script-duration');
         if (wcEl) wcEl.textContent = st.words;
         if (durEl) durEl.textContent = U().formatDurationAr(st.durationSec);
       });
+    });
+
+    document.getElementById('btn-next-stage-script').addEventListener('click', () => {
+      advanceStageAndTab('filming', 'media', 'تم تحديث المرحلة إلى «تصوير» وفتح تبويب الوسائط');
     });
 
     document.getElementById('btn-copy-script').addEventListener('click', async () => {
@@ -680,8 +719,18 @@ window.OswaWorkspace = (() => {
               </div>`
           }
         </section>
+
+        <div class="pipeline-next-bar">
+          <button type="button" class="btn btn-primary btn-block btn-wrap" id="btn-next-stage-media">
+            انتهيت من الوسائط ← الانتقال للتزامن والمونتاج
+          </button>
+        </div>
       </div>
     `;
+
+    document.getElementById('btn-next-stage-media').addEventListener('click', () => {
+      advanceStageAndTab('editing', 'sync', 'تم تحديث المرحلة إلى «مونتاج» وفتح تبويب التزامن والمعاينة');
+    });
 
     // Upload handlers
     const bindUpload = (inputId, category) => {
@@ -921,8 +970,18 @@ window.OswaWorkspace = (() => {
             : scenes.map((sc, idx) => renderSceneCardHtml(sc, idx, scenes.length, visuals)).join('')
           }
         </div>
+
+        <div class="pipeline-next-bar">
+          <button type="button" class="btn btn-primary btn-block btn-wrap" id="btn-next-stage-sync">
+            انتهيت من المونتاج ← الانتقال لتجهيز النشر
+          </button>
+        </div>
       </div>
     `;
+
+    document.getElementById('btn-next-stage-sync').addEventListener('click', () => {
+      advanceStageAndTab('ready', 'publish', 'تم تحديث المرحلة إلى «جاهز للنشر» وفتح تبويب تجهيز النشر');
+    });
 
     setupSyncController(project, activeVo, visuals);
   }
@@ -1453,6 +1512,50 @@ window.OswaWorkspace = (() => {
     const meta = project.publishMeta || { titles: ['', '', ''], thumbnailIdea: '', description: '', postPublishNote: '' };
     const titles = [meta.titles[0] || '', meta.titles[1] || '', meta.titles[2] || ''];
 
+    const YT = window.OswaYouTube;
+    const ytMeta = meta.youtube || {};
+    const ytTitleVal = ytMeta.title !== undefined && ytMeta.title !== ''
+      ? ytMeta.title
+      : (titles[0] || project.title || '');
+    const ytDescVal = ytMeta.description !== undefined && ytMeta.description !== ''
+      ? ytMeta.description
+      : (meta.description || '');
+    const ytPublishAtVal = ytMeta.publishAtLocal || (YT ? YT.defaultFutureDatetimeLocal() : '');
+    const ytAutoDelete = ytMeta.autoDeleteVideo !== false; // true by default
+
+    const ytVideoRec = getYtVideo();
+    const ytThumbRec = getYtThumb();
+    const ytOnline = YT ? YT.isOnline() : navigator.onLine !== false;
+    const ytClientId = YT ? YT.getClientId() : '';
+    const ytSignedIn = YT ? YT.isSignedIn() : false;
+
+    let ytNoticeHtml = '';
+    if (!ytOnline) {
+      ytNoticeHtml = `
+        <div class="yt-notice-box" id="yt-offline-notice">
+          <strong>وضع عدم الاتصال (أوفلاين):</strong> لا يوجد اتصال بالإنترنت حالياً. يمكنك تجهيز الفيديو والبيانات هنا وسيستمر التطبيق بالعمل 100% أوفلاين، وعند عودة الاتصال يمكنك الرفع والجدولة على يوتيوب مباشرة.
+        </div>
+      `;
+    } else if (!ytClientId) {
+      ytNoticeHtml = `
+        <div class="yt-notice-box" id="yt-no-client-notice">
+          <div style="margin-bottom:8px;">لتفعيل النشر والجدولة التلقائية على يوتيوب، أضف <strong>Google OAuth Client ID</strong> من الإعدادات أولاً.</div>
+          <button type="button" class="btn btn-soft btn-xs" id="yt-open-settings-btn">فتح إعدادات ربط يوتيوب</button>
+        </div>
+      `;
+    } else if (!ytSignedIn) {
+      ytNoticeHtml = `
+        <div class="yt-notice-box" id="yt-signin-notice">
+          <div class="row-between" style="flex-wrap:wrap;gap:8px;">
+            <span>حساب يوتيوب غير متصل في هذه الجلسة بعد.</span>
+            <button type="button" class="btn btn-secondary btn-xs" id="yt-quick-signin-btn">تسجيل الدخول بحساب يوتيوب</button>
+          </div>
+        </div>
+      `;
+    }
+
+    const ytCanUpload = ytOnline && Boolean(ytClientId) && Boolean(ytVideoRec);
+
     container.innerHTML = `
       <div class="stack-md">
         <!-- Production Checklist -->
@@ -1510,6 +1613,106 @@ window.OswaWorkspace = (() => {
           </div>
         </section>
 
+        <!-- YouTube Direct Upload & Scheduling Card -->
+        <section class="card yt-card" id="yt-publish-card">
+          <div class="row-between" style="margin-bottom:10px;flex-wrap:wrap;">
+            <div class="row">
+              <span class="yt-icon-pill" aria-hidden="true">▶</span>
+              <h3 style="margin:0;font-size:1rem;">النشر والجدولة على يوتيوب</h3>
+            </div>
+            <span class="badge ${ytSignedIn && ytOnline ? 'badge-success' : 'badge-neutral'}" id="yt-card-status">
+              ${!ytOnline ? 'أوفلاين' : (ytSignedIn ? 'متصل بيوتيوب' : (ytClientId ? 'جاهز للربط' : 'غير مُعدّ'))}
+            </span>
+          </div>
+
+          ${ytNoticeHtml}
+
+          ${ytMeta.lastVideoId ? `
+            <div class="yt-success-box" style="margin-bottom:10px;">
+              تمت الجدولة على يوتيوب بنجاح (معرّف الفيديو: <code style="direction:ltr;">${U().escapeHtml(ytMeta.lastVideoId)}</code>)
+              ${ytMeta.lastScheduledIso ? ` • الموعد: ${U().formatDateAr(ytMeta.lastScheduledIso)}` : ''}
+            </div>
+          ` : ''}
+
+          <div class="stack-sm">
+            <!-- Final Video File (IndexedDB temporary) -->
+            <div class="form-group">
+              <label class="form-label">ملف الفيديو النهائي (يُحفظ مؤقتاً في IndexedDB)</label>
+              ${ytVideoRec
+                ? `<div class="yt-file-pill" id="yt-video-staged">
+                    <div style="min-width:0;flex:1;">
+                      <div class="media-filename">${U().escapeHtml(ytVideoRec.name)}</div>
+                      <span class="muted" style="font-size:0.72rem;">${U().formatBytes(ytVideoRec.size)}</span>
+                    </div>
+                    <button type="button" class="btn btn-danger btn-xs" id="yt-remove-video">حذف</button>
+                  </div>`
+                : `<label class="upload-drop" style="padding:12px;margin-bottom:0;">
+                    <input type="file" id="yt-upload-video" accept="video/*">
+                    <strong style="font-size:0.84rem;">اختيار ملف الفيديو النهائي للرفع</strong>
+                    <span class="muted" style="font-size:0.72rem;">MP4 / MOV / WebM — يُخزن مؤقتاً على جهازك</span>
+                  </label>`
+              }
+            </div>
+
+            <!-- Custom Thumbnail File (IndexedDB temporary) -->
+            <div class="form-group">
+              <label class="form-label">الصورة المصغرة (Thumbnail)</label>
+              ${ytThumbRec
+                ? `<div class="yt-file-pill" id="yt-thumb-staged">
+                    <img src="${getMediaUrl(ytThumbRec)}" alt="Thumbnail" style="width:64px;height:36px;object-fit:cover;border-radius:6px;flex-shrink:0;">
+                    <div style="min-width:0;flex:1;">
+                      <div class="media-filename">${U().escapeHtml(ytThumbRec.name)}</div>
+                      <span class="muted" style="font-size:0.72rem;">${U().formatBytes(ytThumbRec.size)}</span>
+                    </div>
+                    <button type="button" class="btn btn-danger btn-xs" id="yt-remove-thumb">حذف</button>
+                  </div>`
+                : `<label class="upload-drop" style="padding:11px;margin-bottom:0;">
+                    <input type="file" id="yt-upload-thumb" accept="image/jpeg,image/png,image/webp,image/*">
+                    <strong style="font-size:0.84rem;">اختيار الصورة المصغرة (اختياري)</strong>
+                    <span class="muted" style="font-size:0.72rem;">تُرفع تلقائياً بعد اكتمال رفع الفيديو</span>
+                  </label>`
+              }
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="yt-title">عنوان الفيديو على يوتيوب</label>
+              <input type="text" class="input input-sm" id="yt-title" maxlength="100" value="${U().escapeHtml(ytTitleVal)}" placeholder="العنوان الذي سيظهر على يوتيوب...">
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="yt-desc">الوصف والهاشتاجات ليوتيوب</label>
+              <textarea class="textarea" id="yt-desc" style="min-height:92px;" placeholder="وصف الفيديو والهاشتاجات...">${U().escapeHtml(ytDescVal)}</textarea>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="yt-publish-at">
+                <span>تاريخ ووقت النشر المجدول</span>
+                <span class="form-hint">حالة يوتيوب: خاص حتى موعد النشر</span>
+              </label>
+              <input type="datetime-local" class="input input-sm input-ltr" id="yt-publish-at" value="${U().escapeHtml(ytPublishAtVal)}">
+            </div>
+
+            <label class="row" style="cursor:pointer;align-items:flex-start;margin-top:2px;">
+              <input type="checkbox" id="yt-auto-delete" ${ytAutoDelete ? 'checked' : ''} style="width:18px;height:18px;margin-top:2px;accent-color:var(--accent);flex-shrink:0;">
+              <span style="font-size:0.8rem;font-weight:600;color:var(--text-secondary);">حذف ملف الفيديو النهائي من ذاكرة التطبيق تلقائياً بعد نجاح الجدولة</span>
+            </label>
+
+            <div id="yt-progress-wrap" hidden>
+              <div class="row-between" style="font-size:0.78rem;margin-bottom:4px;">
+                <span id="yt-progress-stage">جاري التجهيز...</span>
+                <strong id="yt-progress-pct" style="color:var(--accent);">0%</strong>
+              </div>
+              <div class="progress-track" style="margin-top:0;height:8px;">
+                <div class="progress-fill" id="yt-progress-fill" style="width:0%;"></div>
+              </div>
+            </div>
+
+            <button type="button" class="btn btn-primary btn-block btn-wrap" id="yt-btn-upload" ${!ytCanUpload ? 'disabled style="opacity:0.55;cursor:not-allowed;"' : ''}>
+              رفع وجدولة على يوتيوب الآن
+            </button>
+          </div>
+        </section>
+
         <!-- Post-Publish Reflection Note -->
         <section class="card">
           <div class="form-group">
@@ -1520,6 +1723,19 @@ window.OswaWorkspace = (() => {
             <textarea class="textarea" id="pub-post-note" style="min-height:92px;" placeholder="ماذا نجح في هذا الفيديو؟ وما النقطة التي ستحسّنها في الفيديو القادم؟">${U().escapeHtml(meta.postPublishNote)}</textarea>
           </div>
         </section>
+
+        <!-- Pipeline Final Transition Bar -->
+        <div class="pipeline-next-bar stack-sm">
+          <div style="font-size:0.82rem;font-weight:700;color:var(--text-secondary);text-align:center;">تم النشر / الجدولة — تحديث حالة المشروع</div>
+          <div class="row" style="gap:8px;">
+            <button type="button" class="btn btn-soft btn-wrap" id="btn-next-stage-scheduled" style="flex:1;">
+              تحديد كمجدول
+            </button>
+            <button type="button" class="btn btn-success btn-wrap" id="btn-next-stage-published" style="flex:1;">
+              تم النشر ✓
+            </button>
+          </div>
+        </div>
       </div>
     `;
 
@@ -1534,14 +1750,16 @@ window.OswaWorkspace = (() => {
       });
     });
 
-    // Save publish metadata
+    // Save publish metadata (preserving additive youtube object!)
     const saveMeta = (updater) => {
       const fresh = getProject();
       const nextMeta = updater({
-        titles: [...(fresh.publishMeta.titles || ['', '', ''])],
-        thumbnailIdea: fresh.publishMeta.thumbnailIdea || '',
-        description: fresh.publishMeta.description || '',
-        postPublishNote: fresh.publishMeta.postPublishNote || ''
+        ...(fresh.publishMeta || {}),
+        titles: [...((fresh.publishMeta && fresh.publishMeta.titles) || ['', '', ''])],
+        thumbnailIdea: (fresh.publishMeta && fresh.publishMeta.thumbnailIdea) || '',
+        description: (fresh.publishMeta && fresh.publishMeta.description) || '',
+        postPublishNote: (fresh.publishMeta && fresh.publishMeta.postPublishNote) || '',
+        youtube: { ...((fresh.publishMeta && fresh.publishMeta.youtube) || {}) }
       });
       S().updateProject(fresh.id, { publishMeta: nextMeta });
     };
@@ -1550,6 +1768,11 @@ window.OswaWorkspace = (() => {
       inp.addEventListener('input', () => {
         const idx = Number(inp.dataset.pubTitle);
         saveMeta(m => { m.titles[idx] = inp.value; return m; });
+        if (idx === 0) {
+          const ytTitleEl = document.getElementById('yt-title');
+          const freshYt = (getProject().publishMeta && getProject().publishMeta.youtube) || {};
+          if (ytTitleEl && !freshYt.title) ytTitleEl.value = inp.value;
+        }
       });
     });
 
@@ -1569,6 +1792,9 @@ window.OswaWorkspace = (() => {
 
     document.getElementById('pub-desc').addEventListener('input', (e) => {
       saveMeta(m => { m.description = e.target.value; return m; });
+      const ytDescEl = document.getElementById('yt-desc');
+      const freshYt = (getProject().publishMeta && getProject().publishMeta.youtube) || {};
+      if (ytDescEl && !freshYt.description) ytDescEl.value = e.target.value;
     });
 
     document.getElementById('pub-post-note').addEventListener('input', (e) => {
@@ -1596,6 +1822,176 @@ window.OswaWorkspace = (() => {
       ].filter(x => x !== null && x !== undefined).join('\n').trim();
       await U().copyToClipboard(lines);
       U().toast('تم نسخ بطاقة النشر كاملة', 'success');
+    });
+
+    // YouTube Card Bindings
+    const ytSettingsBtn = document.getElementById('yt-open-settings-btn');
+    if (ytSettingsBtn) {
+      ytSettingsBtn.addEventListener('click', () => window.OswaSections.openSettingsModal());
+    }
+
+    const ytQuickSignInBtn = document.getElementById('yt-quick-signin-btn');
+    if (ytQuickSignInBtn && YT) {
+      ytQuickSignInBtn.addEventListener('click', async () => {
+        try {
+          ytQuickSignInBtn.disabled = true;
+          await YT.signIn();
+          U().toast('تم تسجيل الدخول بحساب يوتيوب بنجاح', 'success');
+          render();
+        } catch (err) {
+          ytQuickSignInBtn.disabled = false;
+          U().toast(err.message || 'تعذّر تسجيل الدخول بحساب يوتيوب', 'error');
+        }
+      });
+    }
+
+    const ytVidInput = document.getElementById('yt-upload-video');
+    if (ytVidInput) {
+      ytVidInput.addEventListener('change', async () => {
+        const file = ytVidInput.files && ytVidInput.files[0];
+        if (!file) return;
+        await DB().replaceProjectCategoryMedia({ projectId: project.id, category: 'yt_video', file });
+        await reloadMedia();
+        U().toast('تم تجهيز ملف الفيديو النهائي محلياً للرفع', 'success');
+        render();
+      });
+    }
+
+    const ytThumbInput = document.getElementById('yt-upload-thumb');
+    if (ytThumbInput) {
+      ytThumbInput.addEventListener('change', async () => {
+        const file = ytThumbInput.files && ytThumbInput.files[0];
+        if (!file) return;
+        await DB().replaceProjectCategoryMedia({ projectId: project.id, category: 'yt_thumb', file });
+        await reloadMedia();
+        U().toast('تم حفظ الصورة المصغرة بنجاح', 'success');
+        render();
+      });
+    }
+
+    const ytRemVidBtn = document.getElementById('yt-remove-video');
+    if (ytRemVidBtn && ytVideoRec) {
+      ytRemVidBtn.addEventListener('click', async () => {
+        await DB().deleteMedia(ytVideoRec.id);
+        await reloadMedia();
+        U().toast('تم حذف ملف الفيديو النهائي من الذاكرة', 'info');
+        render();
+      });
+    }
+
+    const ytRemThumbBtn = document.getElementById('yt-remove-thumb');
+    if (ytRemThumbBtn && ytThumbRec) {
+      ytRemThumbBtn.addEventListener('click', async () => {
+        await DB().deleteMedia(ytThumbRec.id);
+        await reloadMedia();
+        U().toast('تم حذف الصورة المصغرة', 'info');
+        render();
+      });
+    }
+
+    document.getElementById('yt-title').addEventListener('input', (e) => {
+      saveMeta(m => { m.youtube.title = e.target.value; return m; });
+    });
+
+    document.getElementById('yt-desc').addEventListener('input', (e) => {
+      saveMeta(m => { m.youtube.description = e.target.value; return m; });
+    });
+
+    document.getElementById('yt-publish-at').addEventListener('change', (e) => {
+      saveMeta(m => { m.youtube.publishAtLocal = e.target.value; return m; });
+    });
+
+    document.getElementById('yt-auto-delete').addEventListener('change', (e) => {
+      saveMeta(m => { m.youtube.autoDeleteVideo = e.target.checked; return m; });
+    });
+
+    const ytUploadBtn = document.getElementById('yt-btn-upload');
+    if (ytUploadBtn && YT) {
+      ytUploadBtn.addEventListener('click', async () => {
+        const videoRec = getYtVideo();
+        const thumbRec = getYtThumb();
+        const title = document.getElementById('yt-title').value.trim();
+        const description = document.getElementById('yt-desc').value;
+        const publishAtLocal = document.getElementById('yt-publish-at').value;
+        const autoDelete = document.getElementById('yt-auto-delete').checked;
+
+        const progWrap = document.getElementById('yt-progress-wrap');
+        const progStage = document.getElementById('yt-progress-stage');
+        const progPct = document.getElementById('yt-progress-pct');
+        const progFill = document.getElementById('yt-progress-fill');
+
+        ytUploadBtn.disabled = true;
+        if (progWrap) progWrap.hidden = false;
+
+        try {
+          const result = await YT.uploadAndSchedule({
+            videoBlob: videoRec ? videoRec.blob : null,
+            thumbBlob: thumbRec ? thumbRec.blob : null,
+            title,
+            description,
+            publishAtLocal,
+            onStage: (msg) => { if (progStage) progStage.textContent = msg; },
+            onProgress: (percent) => {
+              if (progPct) progPct.textContent = `${percent}%`;
+              if (progFill) progFill.style.width = `${percent}%`;
+            }
+          });
+
+          // Auto-delete final video from IndexedDB if enabled
+          if (autoDelete && videoRec) {
+            await DB().deleteMedia(videoRec.id);
+            await reloadMedia();
+          }
+
+          // Update project stage to 'scheduled' and persist YouTube scheduling info
+          const fresh = getProject();
+          const nextMeta = {
+            ...(fresh.publishMeta || {}),
+            youtube: {
+              ...((fresh.publishMeta && fresh.publishMeta.youtube) || {}),
+              title,
+              description,
+              publishAtLocal,
+              autoDeleteVideo: autoDelete,
+              lastVideoId: result.videoId,
+              lastScheduledIso: result.publishAtIso
+            }
+          };
+          S().updateProject(fresh.id, { stage: 'scheduled', publishMeta: nextMeta });
+
+          // Add scheduled entry to Publishing Schedule calendar
+          const datePart = publishAtLocal ? publishAtLocal.slice(0, 10) : U().todayIso();
+          const timePart = publishAtLocal && publishAtLocal.length >= 16 ? publishAtLocal.slice(11, 16) : '';
+          S().addScheduleItem({
+            date: datePart,
+            projectId: fresh.id,
+            title: title || fresh.title,
+            platforms: ['youtube'],
+            status: 'planned',
+            notes: `مجدول تلقائياً على يوتيوب${timePart ? ` الساعة ${timePart}` : ''}${result.videoId ? ` (ID: ${result.videoId})` : ''}`
+          });
+
+          if (result.thumbnailWarning) {
+            U().toast(result.thumbnailWarning, 'info');
+          } else {
+            U().toast('تم رفع الفيديو وجدولته على يوتيوب وإضافته لجدول النشر بنجاح!', 'success');
+          }
+          render();
+        } catch (err) {
+          ytUploadBtn.disabled = false;
+          if (progStage) progStage.textContent = err.message || 'تعذّر الرفع إلى يوتيوب';
+          U().toast(err.message || 'تعذّر الرفع إلى يوتيوب', 'error');
+        }
+      });
+    }
+
+    // Pipeline Final Stage Buttons
+    document.getElementById('btn-next-stage-scheduled').addEventListener('click', () => {
+      advanceStageAndTab('scheduled', null, 'تم تحديث حالة المشروع إلى «مجدول»');
+    });
+
+    document.getElementById('btn-next-stage-published').addEventListener('click', () => {
+      advanceStageAndTab('published', null, 'مبارك! تم تحديث حالة المشروع إلى «نُشر»');
     });
   }
 

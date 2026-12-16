@@ -1,0 +1,357 @@
+/* ==========================================================================
+   js/youtube.js — YouTube Data API v3 (GIS OAuth + Resumable Upload + Schedule)
+   100% Additive & Offline-Safe (never loads external scripts at boot)
+   ========================================================================== */
+
+window.OswaYouTube = (() => {
+  const GIS_SRC = 'https://accounts.google.com/gsi/client';
+  const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.upload';
+  const SESSION_KEY = 'oswa_yt_token_session_v1';
+
+  let gisLoadPromise = null;
+  let tokenState = loadSessionToken();
+
+  function loadSessionToken() {
+    try {
+      const raw = sessionStorage.getItem(SESSION_KEY);
+      if (!raw) return { accessToken: '', expiresAt: 0 };
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.accessToken && parsed.expiresAt > Date.now() + 30000) {
+        return parsed;
+      }
+    } catch (_) {}
+    return { accessToken: '', expiresAt: 0 };
+  }
+
+  function saveSessionToken(accessToken, expiresInSec) {
+    const ttl = Math.max(60, Number(expiresInSec) || 3500) * 1000;
+    tokenState = {
+      accessToken: String(accessToken || ''),
+      expiresAt: Date.now() + ttl
+    };
+    try {
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify(tokenState));
+    } catch (_) {}
+  }
+
+  function clearSessionToken() {
+    tokenState = { accessToken: '', expiresAt: 0 };
+    try {
+      sessionStorage.removeItem(SESSION_KEY);
+    } catch (_) {}
+  }
+
+  function isOnline() {
+    return typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+  }
+
+  function getClientId() {
+    const st = window.OswaStore && window.OswaStore.getState();
+    return String((st && st.settings && st.settings.youtubeClientId) || '').trim();
+  }
+
+  function isSignedIn() {
+    return Boolean(tokenState.accessToken && tokenState.expiresAt > Date.now() + 30000);
+  }
+
+  function getAccessToken() {
+    return isSignedIn() ? tokenState.accessToken : '';
+  }
+
+  function loadGisScript() {
+    if (window.google && window.google.accounts && window.google.accounts.oauth2) {
+      return Promise.resolve();
+    }
+    if (!isOnline()) {
+      return Promise.reject(new Error('لا يوجد اتصال بالإنترنت حالياً لتحميل خدمة تسجيل دخول جوجل.'));
+    }
+    if (gisLoadPromise) return gisLoadPromise;
+
+    gisLoadPromise = new Promise((resolve, reject) => {
+      const existing = document.querySelector(`script[src="${GIS_SRC}"]`);
+      if (existing) {
+        existing.addEventListener('load', () => resolve(), { once: true });
+        existing.addEventListener('error', () => {
+          gisLoadPromise = null;
+          reject(new Error('تعذّر تحميل مكتبة Google Identity Services.'));
+        }, { once: true });
+        return;
+      }
+
+      const script = document.createElement('script');
+      script.src = GIS_SRC;
+      script.async = true;
+      script.defer = true;
+      const timer = setTimeout(() => {
+        gisLoadPromise = null;
+        reject(new Error('انتهت مهلة الاتصال بخدمة جوجل، تحقق من اتصالك بالإنترنت.'));
+      }, 12000);
+
+      script.onload = () => {
+        clearTimeout(timer);
+        if (window.google && window.google.accounts && window.google.accounts.oauth2) {
+          resolve();
+        } else {
+          gisLoadPromise = null;
+          reject(new Error('مكتبة جوجل لم تُحمّل بشكل سليم.'));
+        }
+      };
+      script.onerror = () => {
+        clearTimeout(timer);
+        gisLoadPromise = null;
+        reject(new Error('تعذّر تحميل مكتبة تسجيل الدخول من جوجل (قد يكون الاتصال مقطوعاً).'));
+      };
+      document.head.appendChild(script);
+    });
+
+    return gisLoadPromise;
+  }
+
+  async function signIn(explicitClientId, promptMode = 'consent') {
+    const clientId = String(explicitClientId || getClientId()).trim();
+    if (!clientId) {
+      throw new Error('يرجى إدخال Google OAuth Client ID في الإعدادات أولاً.');
+    }
+    if (!isOnline()) {
+      throw new Error('لا يوجد اتصال بالإنترنت حالياً. يتطلب تسجيل الدخول إلى يوتيوب اتصالاً بالشبكة.');
+    }
+
+    await loadGisScript();
+
+    return new Promise((resolve, reject) => {
+      try {
+        const tokenClient = window.google.accounts.oauth2.initTokenClient({
+          client_id: clientId,
+          scope: YT_SCOPE,
+          callback: (resp) => {
+            if (!resp || resp.error) {
+              const reason = resp && (resp.error_description || resp.error);
+              reject(new Error(reason ? `تعذّر تسجيل الدخول: ${reason}` : 'تم إلغاء تسجيل الدخول بحساب يوتيوب.'));
+              return;
+            }
+            saveSessionToken(resp.access_token, resp.expires_in);
+            resolve(resp.access_token);
+          },
+          error_callback: (err) => {
+            const msg = (err && err.type === 'popup_closed')
+              ? 'تم إغلاق نافذة تسجيل الدخول قبل الاكتمال.'
+              : 'تعذّر فتح نافذة تسجيل الدخول من جوجل.';
+            reject(new Error(msg));
+          }
+        });
+        tokenClient.requestAccessToken({ prompt: promptMode });
+      } catch (err) {
+        reject(new Error(err && err.message ? err.message : 'فشل تهيئة تسجيل الدخول بحساب جوجل.'));
+      }
+    });
+  }
+
+  function signOut() {
+    const tok = getAccessToken();
+    clearSessionToken();
+    try {
+      if (tok && window.google && window.google.accounts && window.google.accounts.oauth2) {
+        window.google.accounts.oauth2.revoke(tok, () => {});
+      }
+    } catch (_) {}
+  }
+
+  function toIso8601(localDatetimeStr) {
+    if (!localDatetimeStr) return '';
+    const d = new Date(localDatetimeStr);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toISOString();
+  }
+
+  function defaultFutureDatetimeLocal() {
+    const d = new Date(Date.now() + 86400000);
+    d.setHours(20, 0, 0, 0);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return `${y}-${m}-${day}T${hh}:${mm}`;
+  }
+
+  function extractErrorMessage(text, fallback) {
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && parsed.error && parsed.error.message) {
+        return parsed.error.message;
+      }
+    } catch (_) {}
+    return fallback;
+  }
+
+  function uploadVideoBinary(uploadUrl, videoBlob, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('PUT', uploadUrl, true);
+      xhr.setRequestHeader('Content-Type', videoBlob.type || 'video/mp4');
+
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && typeof onProgress === 'function') {
+          const pct = Math.min(99, Math.round((event.loaded / event.total) * 100));
+          onProgress(pct, event.loaded, event.total);
+        }
+      };
+
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            const data = JSON.parse(xhr.responseText || '{}');
+            resolve(data);
+          } catch (_) {
+            resolve({});
+          }
+        } else {
+          reject(new Error(extractErrorMessage(xhr.responseText, `فشل رفع الفيديو (HTTP ${xhr.status})`)));
+        }
+      };
+
+      xhr.onerror = () => reject(new Error('انقطع الاتصال أثناء رفع الفيديو إلى يوتيوب.'));
+      xhr.onabort = () => reject(new Error('تم إلغاء عملية الرفع.'));
+      xhr.send(videoBlob);
+    });
+  }
+
+  async function uploadThumbnail(videoId, thumbBlob, token) {
+    const url = `https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${encodeURIComponent(videoId)}&uploadType=media`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Content-Type': thumbBlob.type || 'image/jpeg'
+      },
+      body: thumbBlob
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(extractErrorMessage(errText, `HTTP ${res.status}`));
+    }
+    return true;
+  }
+
+  async function uploadAndSchedule({
+    videoBlob,
+    thumbBlob = null,
+    title,
+    description = '',
+    publishAtLocal,
+    onProgress,
+    onStage
+  }) {
+    if (!isOnline()) {
+      throw new Error('لا يوجد اتصال بالإنترنت حالياً. يرجى الاتصال ثم المحاولة مجدداً.');
+    }
+    const clientId = getClientId();
+    if (!clientId) {
+      throw new Error('لم يتم إعداد Google OAuth Client ID في الإعدادات بعد.');
+    }
+    if (!videoBlob) {
+      throw new Error('يرجى اختيار ملف الفيديو النهائي أولاً.');
+    }
+    const cleanTitle = String(title || '').trim();
+    if (!cleanTitle) {
+      throw new Error('يرجى إدخال عنوان الفيديو قبل الرفع.');
+    }
+    const publishAtIso = toIso8601(publishAtLocal);
+    if (!publishAtIso) {
+      throw new Error('يرجى تحديد تاريخ ووقت صالحين لجدولة النشر.');
+    }
+
+    let token = getAccessToken();
+    if (!token) {
+      if (typeof onStage === 'function') onStage('جاري تسجيل الدخول بحساب يوتيوب...');
+      token = await signIn(clientId, '');
+    }
+
+    // 1. Initiate Resumable Upload Session
+    if (typeof onStage === 'function') onStage('جاري تهيئة جلسة الرفع على يوتيوب...');
+    if (typeof onProgress === 'function') onProgress(3, 0, videoBlob.size);
+
+    const metadata = {
+      snippet: {
+        title: cleanTitle.slice(0, 100),
+        description: String(description || '').slice(0, 5000),
+        defaultLanguage: 'ar'
+      },
+      status: {
+        privacyStatus: 'private',
+        publishAt: publishAtIso,
+        selfDeclaredMadeForKids: false
+      }
+    };
+
+    const initRes = await fetch(
+      'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',
+      {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json; charset=UTF-8',
+          'X-Upload-Content-Length': String(videoBlob.size),
+          'X-Upload-Content-Type': videoBlob.type || 'video/mp4'
+        },
+        body: JSON.stringify(metadata)
+      }
+    );
+
+    if (initRes.status === 401) {
+      clearSessionToken();
+      throw new Error('انتهت صلاحية جلسة يوتيوب — يرجى تسجيل الدخول مرة أخرى والمحاولة.');
+    }
+    if (!initRes.ok) {
+      const errText = await initRes.text().catch(() => '');
+      throw new Error(extractErrorMessage(errText, `فشل بدء جلسة الرفع على يوتيوب (HTTP ${initRes.status})`));
+    }
+
+    const uploadUrl = initRes.headers.get('Location');
+    if (!uploadUrl) {
+      throw new Error('لم يُرجع يوتيوب رابط جلسة الرفع (Location).');
+    }
+
+    // 2. Upload Video Binary with Progress
+    if (typeof onStage === 'function') onStage('جاري رفع الفيديو إلى يوتيوب...');
+    const uploadResult = await uploadVideoBinary(uploadUrl, videoBlob, onProgress);
+    const videoId = uploadResult && uploadResult.id ? String(uploadResult.id) : '';
+
+    // 3. Upload Custom Thumbnail if provided
+    let thumbnailUploaded = false;
+    let thumbnailWarning = '';
+    if (thumbBlob && videoId) {
+      if (typeof onStage === 'function') onStage('تم رفع الفيديو — جاري رفع الصورة المصغرة...');
+      if (typeof onProgress === 'function') onProgress(95, videoBlob.size, videoBlob.size);
+      try {
+        await uploadThumbnail(videoId, thumbBlob, token);
+        thumbnailUploaded = true;
+      } catch (err) {
+        thumbnailWarning = `تم جدولة الفيديو بنجاح، لكن تعذّر رفع الصورة المصغرة (${err.message}).`;
+      }
+    }
+
+    if (typeof onProgress === 'function') onProgress(100, videoBlob.size, videoBlob.size);
+    if (typeof onStage === 'function') onStage('اكتمل الرفع والجدولة على يوتيوب بنجاح!');
+
+    return {
+      videoId,
+      publishAtIso,
+      thumbnailUploaded,
+      thumbnailWarning
+    };
+  }
+
+  return {
+    YT_SCOPE,
+    isOnline,
+    getClientId,
+    isSignedIn,
+    getAccessToken,
+    signIn,
+    signOut,
+    toIso8601,
+    defaultFutureDatetimeLocal,
+    uploadAndSchedule
+  };
+})();

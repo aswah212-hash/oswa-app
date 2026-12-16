@@ -1641,3 +1641,71 @@ img, video, audio {
   border-right: 3px solid var(--accent);
   margin: 8px 0;
 }
+
+
+/* ==========================================================================
+   Additive Styles — Pipeline Flow Transitions & YouTube Scheduling Card
+   ========================================================================== */
+
+.badge-stage[data-stage="scheduled"] {
+  color: var(--info);
+  background: var(--info-soft);
+}
+
+.pipeline-next-bar {
+  margin-top: 8px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px dashed var(--border-strong);
+}
+
+.yt-card {
+  border-color: var(--border-strong);
+}
+
+.yt-icon-pill {
+  width: 28px;
+  height: 22px;
+  border-radius: 6px;
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 0.72rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.yt-notice-box {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-right: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  margin-bottom: 10px;
+  line-height: 1.6;
+}
+
+.yt-success-box {
+  background: var(--success-soft);
+  border: 1px solid rgba(27, 135, 88, 0.3);
+  color: var(--success);
+  border-radius: var(--radius-sm);
+  padding: 9px 11px;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.yt-file-pill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  min-width: 0;
+}

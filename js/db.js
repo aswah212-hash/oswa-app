@@ -139,6 +139,15 @@ window.OswaDB = (() => {
     });
   }
 
+  async function replaceProjectCategoryMedia({ projectId, category, file, note = '' }) {
+    const existing = await getProjectMedia(projectId);
+    const toRemove = existing.filter(m => m.category === category);
+    for (const item of toRemove) {
+      await deleteMedia(item.id);
+    }
+    return addMedia({ projectId, category, file, note });
+  }
+
   async function getStorageStats() {
     const db = await openDB();
     return new Promise((resolve, reject) => {
@@ -148,7 +157,8 @@ window.OswaDB = (() => {
         byCategory: {
           visual: { bytes: 0, count: 0 },
           voiceover: { bytes: 0, count: 0 },
-          sfx: { bytes: 0, count: 0 }
+          sfx: { bytes: 0, count: 0 },
+          youtube: { bytes: 0, count: 0 }
         },
         byProject: {}
       };
@@ -161,7 +171,8 @@ window.OswaDB = (() => {
           const size = Number(rec.size || (rec.blob ? rec.blob.size : 0) || 0);
           stats.totalBytes += size;
           stats.totalCount += 1;
-          const cat = stats.byCategory[rec.category] ? rec.category : 'visual';
+          const isYt = rec.category === 'yt_video' || rec.category === 'yt_thumb';
+          const cat = isYt ? 'youtube' : (stats.byCategory[rec.category] ? rec.category : 'visual');
           stats.byCategory[cat].bytes += size;
           stats.byCategory[cat].count += 1;
 
@@ -181,6 +192,7 @@ window.OswaDB = (() => {
   return {
     openDB,
     addMedia,
+    replaceProjectCategoryMedia,
     getProjectMedia,
     getMediaById,
     updateMediaMeta,

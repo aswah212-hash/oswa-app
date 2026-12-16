@@ -2,7 +2,7 @@
    sw.js — Oswa Offline-First Service Worker (Relative Paths for GitHub Pages)
    ========================================================================== */
 
-const CACHE_NAME = 'oswa-pwa-v1.0.0';
+const CACHE_NAME = 'oswa-pwa-v1.1.0';
 const FONT_CACHE = 'oswa-fonts-v1';
 
 const PRECACHE_ASSETS = [
@@ -17,6 +17,7 @@ const PRECACHE_ASSETS = [
   './js/utils.js',
   './js/db.js',
   './js/store.js',
+  './js/youtube.js',
   './js/workspace.js',
   './js/sections.js',
   './js/app.js'
