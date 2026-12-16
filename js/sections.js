@@ -1211,6 +1211,12 @@ window.OswaSections = (() => {
             </button>
           </div>
         </section>
+
+        <!-- App Version & Update -->
+        <section class="card row-between" style="padding:11px 12px;margin-top:0;">
+          <span class="muted" style="font-size:0.8rem;">إصدار تطبيق أسوة: <strong>v${window.OswaApp && window.OswaApp.APP_VERSION ? window.OswaApp.APP_VERSION : '1.1.1'}</strong></span>
+          <button type="button" class="btn btn-secondary btn-xs" id="set-force-update">تحديث التطبيق</button>
+        </section>
       </div>
     `, (body) => {
       body.querySelector('#set-toggle-theme').addEventListener('click', () => {
@@ -1333,6 +1339,11 @@ window.OswaSections = (() => {
           U().toast(`تم توفير ${U().formatBytes(res.freedBytes)} بحذف ${res.deletedCount} ملف`, 'success');
           openSettingsModal();
         });
+      }
+
+      const forceUpdBtn = body.querySelector('#set-force-update');
+      if (forceUpdBtn && window.OswaApp && window.OswaApp.forceAppUpdate) {
+        forceUpdBtn.addEventListener('click', () => window.OswaApp.forceAppUpdate());
       }
     });
   }

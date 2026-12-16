@@ -2,7 +2,7 @@
    sw.js — Oswa Offline-First Service Worker (Relative Paths for GitHub Pages)
    ========================================================================== */
 
-const CACHE_NAME = 'oswa-pwa-v1.1.0';
+const CACHE_NAME = 'oswa-pwa-v1.1.1';
 const FONT_CACHE = 'oswa-fonts-v1';
 
 const PRECACHE_ASSETS = [
@@ -26,7 +26,16 @@ const PRECACHE_ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(PRECACHE_ASSETS))
+      .then((cache) =>
+        Promise.all(
+          PRECACHE_ASSETS.map((asset) =>
+            fetch(new Request(asset, { cache: 'reload' }))
+              .then((res) => {
+                if (res && res.ok) return cache.put(asset, res);
+              })
+          )
+        )
+      )
       .then(() => self.skipWaiting())
   );
 });
@@ -69,8 +78,40 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Same-origin app shell & assets: Cache-First with network fallback
+  // Same-origin app shell & assets
   if (url.origin === self.location.origin) {
+    const isCodeOrHtml =
+      req.mode === 'navigate' ||
+      url.pathname.endsWith('/') ||
+      url.pathname.endsWith('.html') ||
+      url.pathname.endsWith('.js') ||
+      url.pathname.endsWith('.css') ||
+      url.pathname.endsWith('.json');
+
+    // Network-First with cache:no-cache when online so GitHub Pages updates appear immediately,
+    // with instant Cache fallback when offline (100% offline guaranteed)
+    if (isCodeOrHtml) {
+      event.respondWith(
+        fetch(new Request(req, { cache: 'no-cache' }))
+          .then((res) => {
+            if (res && res.ok && res.type === 'basic') {
+              const copy = res.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+            }
+            return res;
+          })
+          .catch(() =>
+            caches.match(req, { ignoreSearch: true }).then((cached) => {
+              if (cached) return cached;
+              if (req.mode === 'navigate') return caches.match('./index.html');
+              return new Response('', { status: 503, statusText: 'Offline' });
+            })
+          )
+      );
+      return;
+    }
+
+    // Static images/icons: Cache-First with network fallback
     event.respondWith(
       caches.match(req).then((cached) => {
         if (cached) return cached;
@@ -82,12 +123,7 @@ self.addEventListener('fetch', (event) => {
             }
             return res;
           })
-          .catch(() => {
-            if (req.mode === 'navigate') {
-              return caches.match('./index.html');
-            }
-            return new Response('', { status: 503, statusText: 'Offline' });
-          });
+          .catch(() => new Response('', { status: 503, statusText: 'Offline' }));
       })
     );
   }

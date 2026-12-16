@@ -63,11 +63,46 @@ window.OswaApp = (() => {
   }
 
   function registerServiceWorker() {
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch(() => {});
-      });
+    if (!('serviceWorker' in navigator)) return;
+    let refreshing = false;
+    const hadController = Boolean(navigator.serviceWorker.controller);
+
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || refreshing) return;
+      refreshing = true;
+      window.location.reload();
+    });
+
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+        .then((reg) => {
+          if (navigator.onLine) reg.update().catch(() => {});
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible' && navigator.onLine) {
+              reg.update().catch(() => {});
+            }
+          });
+        })
+        .catch(() => {});
+    });
+  }
+
+  async function forceAppUpdate() {
+    if (!navigator.onLine) {
+      window.OswaUtils.toast('لا يوجد اتصال بالإنترنت حالياً للتحقق من التحديثات', 'error');
+      return;
     }
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map(k => caches.delete(k)));
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map(r => r.unregister()));
+      }
+    } catch (_) {}
+    window.location.reload();
   }
 
   function init() {
@@ -99,10 +134,12 @@ window.OswaApp = (() => {
   document.addEventListener('DOMContentLoaded', init);
 
   return {
+    APP_VERSION: '1.1.1',
     navigate,
     openWorkspace,
     applyTheme,
     toggleTheme,
+    forceAppUpdate,
     getCurrentSection: () => currentSection
   };
 })();
