@@ -238,7 +238,8 @@ window.OswaYouTube = (() => {
     thumbBlob = null,
     title,
     description = '',
-    publishAtLocal,
+    publishAtLocal = '',
+    mode = 'schedule', // 'schedule' | 'unlisted' | 'private'
     onProgress,
     onStage
   }) {
@@ -256,9 +257,14 @@ window.OswaYouTube = (() => {
     if (!cleanTitle) {
       throw new Error('يرجى إدخال عنوان الفيديو قبل الرفع.');
     }
-    const publishAtIso = toIso8601(publishAtLocal);
-    if (!publishAtIso) {
-      throw new Error('يرجى تحديد تاريخ ووقت صالحين لجدولة النشر.');
+
+    const isScheduled = mode === 'schedule';
+    let publishAtIso = '';
+    if (isScheduled) {
+      publishAtIso = toIso8601(publishAtLocal);
+      if (!publishAtIso) {
+        throw new Error('يرجى تحديد تاريخ ووقت صالحين لجدولة النشر.');
+      }
     }
 
     let token = getAccessToken();
@@ -271,17 +277,24 @@ window.OswaYouTube = (() => {
     if (typeof onStage === 'function') onStage('جاري تهيئة جلسة الرفع على يوتيوب...');
     if (typeof onProgress === 'function') onProgress(3, 0, videoBlob.size);
 
+    const statusPayload = isScheduled
+      ? {
+          privacyStatus: 'private',
+          publishAt: publishAtIso,
+          selfDeclaredMadeForKids: false
+        }
+      : {
+          privacyStatus: mode === 'unlisted' ? 'unlisted' : 'private',
+          selfDeclaredMadeForKids: false
+        };
+
     const metadata = {
       snippet: {
         title: cleanTitle.slice(0, 100),
         description: String(description || '').slice(0, 5000),
         defaultLanguage: 'ar'
       },
-      status: {
-        privacyStatus: 'private',
-        publishAt: publishAtIso,
-        selfDeclaredMadeForKids: false
-      }
+      status: statusPayload
     };
 
     const initRes = await fetch(
@@ -327,16 +340,19 @@ window.OswaYouTube = (() => {
         await uploadThumbnail(videoId, thumbBlob, token);
         thumbnailUploaded = true;
       } catch (err) {
-        thumbnailWarning = `تم جدولة الفيديو بنجاح، لكن تعذّر رفع الصورة المصغرة (${err.message}).`;
+        thumbnailWarning = `تم رفع الفيديو بنجاح، لكن تعذّر رفع الصورة المصغرة (${err.message}).`;
       }
     }
 
     if (typeof onProgress === 'function') onProgress(100, videoBlob.size, videoBlob.size);
-    if (typeof onStage === 'function') onStage('اكتمل الرفع والجدولة على يوتيوب بنجاح!');
+    if (typeof onStage === 'function') {
+      onStage(isScheduled ? 'اكتمل الرفع والجدولة على يوتيوب بنجاح!' : 'تم رفع الفيديو إلى يوتيوب بنجاح!');
+    }
 
     return {
       videoId,
       publishAtIso,
+      privacyStatus: statusPayload.privacyStatus,
       thumbnailUploaded,
       thumbnailWarning
     };

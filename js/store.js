@@ -555,7 +555,6 @@ window.OswaStore = (() => {
         series: state.series,
         projects: state.projects,
         ideas: state.ideas,
-        references: state.references,
         schedule: state.schedule
       }
     };
@@ -565,17 +564,33 @@ window.OswaStore = (() => {
   function importBackupJson(rawText) {
     const parsed = JSON.parse(rawText);
     const source = parsed && parsed.data ? parsed.data : parsed;
-    if (!source || (!Array.isArray(source.projects) && !Array.isArray(source.ideas) && !Array.isArray(source.references))) {
+    const isValidOswa = source && (
+      Array.isArray(source.projects) ||
+      Array.isArray(source.ideas) ||
+      Array.isArray(source.series) ||
+      Array.isArray(source.schedule) ||
+      Array.isArray(source.references)
+    );
+    if (!isValidOswa) {
       throw new Error('ملف النسخة الاحتياطية غير صالح أو غير متوافق مع تطبيق أسوة');
     }
     const currentPin = {
       pinEnabled: state.settings.pinEnabled,
       pinHash: state.settings.pinHash
     };
-    state = normalizeState(source);
+    const currentYtClientId = state.settings.youtubeClientId || '';
+    // Silently ignore legacy references field if present in older backups
+    const sanitized = { ...source };
+    delete sanitized.references;
+
+    state = normalizeState(sanitized);
     // Keep existing PIN configuration safe unless user changes it explicitly
     state.settings.pinEnabled = currentPin.pinEnabled;
     state.settings.pinHash = currentPin.pinHash;
+    // Preserve existing YouTube Client ID if the imported backup does not contain one
+    if (!state.settings.youtubeClientId && currentYtClientId) {
+      state.settings.youtubeClientId = currentYtClientId;
+    }
     save();
     return state;
   }

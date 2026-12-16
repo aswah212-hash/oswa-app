@@ -51,8 +51,9 @@ window.OswaApp = (() => {
 
     if (section === 'projects') window.OswaSections.renderProjects(main);
     else if (section === 'ideas') window.OswaSections.renderIdeas(main);
-    else if (section === 'references') window.OswaSections.renderReferences(main);
-    else if (section === 'series') window.OswaSections.renderSeriesAndSchedule(main);
+    else if (section === 'series') window.OswaSections.renderSeries(main);
+    else if (section === 'schedule') window.OswaSections.renderSchedule(main);
+    else window.OswaSections.renderProjects(main);
   }
 
   function openWorkspace(projectId, tab = 'script') {
@@ -134,7 +135,7 @@ window.OswaApp = (() => {
   document.addEventListener('DOMContentLoaded', init);
 
   return {
-    APP_VERSION: '1.1.1',
+    APP_VERSION: '1.2.0',
     navigate,
     openWorkspace,
     applyTheme,

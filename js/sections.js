@@ -1,5 +1,5 @@
 /* ==========================================================================
-   js/sections.js — Projects, Ideas, References, Series/Schedule, Settings & PIN
+   js/sections.js — Projects, Quick YouTube Upload, Ideas, Series, Schedule, Settings & PIN
    ========================================================================== */
 
 window.OswaSections = (() => {
@@ -15,22 +15,25 @@ window.OswaSections = (() => {
   let ideaFilterType = 'all';
   let ideaSearch = '';
 
-  let refFilterCat = 'all';
-  let refSearch = '';
-
-  let seriesSubTab = 'series'; // 'series' | 'schedule'
   let calYear = new Date().getFullYear();
   let calMonth = new Date().getMonth(); // 0..11
   let selectedDateIso = window.OswaUtils.todayIso();
+  let modalCleanup = null;
 
   function closeModal() {
+    if (typeof modalCleanup === 'function') {
+      try { modalCleanup(); } catch (_) {}
+      modalCleanup = null;
+    }
     const root = document.getElementById('modal-root');
     if (root) root.innerHTML = '';
   }
 
-  function openModal(title, bodyHtml, onMount) {
+  function openModal(title, bodyHtml, onMount, onClose) {
+    closeModal();
     const root = document.getElementById('modal-root');
     if (!root) return;
+    modalCleanup = typeof onClose === 'function' ? onClose : null;
     root.innerHTML = `
       <div class="modal-backdrop" id="oswa-modal-backdrop">
         <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="${U().escapeHtml(title)}">
@@ -87,13 +90,20 @@ window.OswaSections = (() => {
     const publishedCount = allProjects.filter(p => p.stage === 'published').length;
 
     main.innerHTML = `
-      <div class="section-header">
+      <div class="section-header" style="margin-bottom:10px;">
         <div>
           <h2 class="section-title">المشاريع وخط الإنتاج</h2>
           <p class="section-subtitle">من الفكرة إلى النشر في مكان واحد</p>
         </div>
-        <button type="button" class="btn btn-primary btn-sm" id="btn-new-project">
+      </div>
+
+      <div class="home-actions-grid" style="margin-bottom:12px;">
+        <button type="button" class="btn btn-primary btn-sm btn-wrap" id="btn-new-project">
           + مشروع جديد
+        </button>
+        <button type="button" class="btn btn-yt-quick btn-sm btn-wrap" id="btn-quick-yt-upload">
+          <span class="yt-icon-pill" style="width:22px;height:17px;font-size:0.62rem;" aria-hidden="true">▶</span>
+          رفع سريع ليوتيوب
         </button>
       </div>
 
@@ -185,6 +195,7 @@ window.OswaSections = (() => {
     `;
 
     document.getElementById('btn-new-project').addEventListener('click', () => openNewProjectModal());
+    document.getElementById('btn-quick-yt-upload').addEventListener('click', () => openQuickYouTubeModal());
     const emptyBtn = document.getElementById('btn-empty-new-proj');
     if (emptyBtn) emptyBtn.addEventListener('click', () => openNewProjectModal());
 
@@ -495,203 +506,427 @@ window.OswaSections = (() => {
   }
 
   /* ========================================================================
-     3. STORIES, QUOTES & METAPHORS BANK (بنك القصص والشواهد)
+     QUICK UPLOAD TO YOUTUBE MODAL (الرفع السريع ليوتيوب بدون إنشاء مشروع)
      ======================================================================== */
-  function renderReferences(main) {
-    const state = S().getState();
-    const catMap = new Map(S().REF_CATEGORIES.map(c => [c.id, c.label]));
+  function openQuickYouTubeModal() {
+    const YT = window.OswaYouTube;
+    let selectedVideoFile = null;
+    let selectedThumbFile = null;
+    let thumbPreviewUrl = '';
+    let titleManuallyEdited = false;
+    let uploadMode = 'schedule'; // 'schedule' | 'direct'
+    let directPrivacy = 'unlisted'; // 'unlisted' | 'private'
 
-    const filtered = state.references.filter(ref => {
-      if (refFilterCat !== 'all' && ref.category !== refFilterCat) return false;
-      if (refSearch.trim()) {
-        const q = refSearch.trim().toLowerCase();
-        const hay = `${ref.title} ${ref.content} ${ref.source} ${ref.tags}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+    function revokeThumbUrl() {
+      if (thumbPreviewUrl) {
+        try { URL.revokeObjectURL(thumbPreviewUrl); } catch (_) {}
+        thumbPreviewUrl = '';
       }
-      return true;
-    });
+    }
 
-    main.innerHTML = `
-      <div class="section-header">
-        <div>
-          <h2 class="section-title">بنك القصص والشواهد</h2>
-          <p class="section-subtitle">قصص، تشبيهات، آيات، ومواقف جاهزة للنسخ في السكريبت</p>
+    function stripExtension(filename) {
+      return String(filename || '').replace(/\.[^/.]+$/, '').trim();
+    }
+
+    const defaultScheduleVal = YT ? YT.defaultFutureDatetimeLocal() : '';
+
+    openModal('رفع سريع ليوتيوب', `
+      <div class="stack-md" id="qyt-modal-wrap">
+        <!-- Connection Status & Inline Re-Auth -->
+        <div id="qyt-auth-banner"></div>
+
+        <!-- Success Result Banner -->
+        <div id="qyt-success-banner" hidden></div>
+
+        <!-- Video File Picker (Memory only, never stored in IndexedDB) -->
+        <div class="form-group">
+          <label class="form-label">1. ملف الفيديو الجاهز</label>
+          <div id="qyt-video-slot">
+            <label class="upload-drop" style="padding:13px;margin-bottom:0;">
+              <input type="file" id="qyt-video-input" accept="video/*">
+              <strong style="font-size:0.86rem;">اختر ملف الفيديو الجاهز للرفع</strong>
+              <span class="muted" style="font-size:0.73rem;">يُرفع مباشرة إلى يوتيوب دون تخزينه في مساحة التطبيق</span>
+            </label>
+          </div>
         </div>
-        <button type="button" class="btn btn-primary btn-sm" id="btn-new-ref">+ إضافة شاهد</button>
+
+        <!-- Optional Thumbnail Picker -->
+        <div class="form-group">
+          <label class="form-label">2. الصورة المصغرة (اختياري)</label>
+          <div id="qyt-thumb-slot">
+            <label class="upload-drop" style="padding:11px;margin-bottom:0;">
+              <input type="file" id="qyt-thumb-input" accept="image/jpeg,image/png,image/webp,image/*">
+              <strong style="font-size:0.84rem;">اختر صورة مصغرة (Thumbnail)</strong>
+              <span class="muted" style="font-size:0.72rem;">تُرفع تلقائياً فور اكتمال رفع الفيديو</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Title -->
+        <div class="form-group">
+          <label class="form-label" for="qyt-title">عنوان الفيديو</label>
+          <input type="text" class="input input-sm" id="qyt-title" maxlength="100" placeholder="يُملأ تلقائياً باسم ملف الفيديو ويمكن تعديله...">
+        </div>
+
+        <!-- Description & Hashtags -->
+        <div class="form-group">
+          <label class="form-label" for="qyt-desc">الوصف والهاشتاجات (اختياري)</label>
+          <textarea class="textarea" id="qyt-desc" style="min-height:84px;" placeholder="اكتب وصف الفيديو والهاشتاجات هنا..."></textarea>
+        </div>
+
+        <!-- Publish / Schedule Mode -->
+        <div class="form-group">
+          <label class="form-label">طريقة النشر على يوتيوب</label>
+          <div class="segmented-tabs" style="margin-bottom:8px;">
+            <button type="button" class="seg-tab inline active" id="qyt-mode-schedule">جدولة في موعد محدد</button>
+            <button type="button" class="seg-tab inline" id="qyt-mode-direct">غير مدرج / خاص</button>
+          </div>
+
+          <div id="qyt-schedule-box" class="form-group">
+            <label class="form-label" for="qyt-publish-at">
+              <span>تاريخ ووقت النشر المجدول</span>
+              <span class="form-hint">خاص تلقائياً حتى موعد النشر</span>
+            </label>
+            <input type="datetime-local" class="input input-sm input-ltr" id="qyt-publish-at" value="${U().escapeHtml(defaultScheduleVal)}">
+          </div>
+
+          <div id="qyt-direct-box" class="form-group" hidden>
+            <label class="form-label" for="qyt-privacy-select">خصوصية الفيديو للمراجعة قبل النشر</label>
+            <select class="select input-sm" id="qyt-privacy-select">
+              <option value="unlisted" selected>غير مدرج (Unlisted) — يراه من لديه الرابط فقط</option>
+              <option value="private">خاص (Private) — لك وحدك للمراجعة</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Progress Bar -->
+        <div id="qyt-progress-wrap" hidden>
+          <div class="row-between" style="font-size:0.78rem;margin-bottom:4px;">
+            <span id="qyt-progress-stage">جاري التجهيز...</span>
+            <strong id="qyt-progress-pct" style="color:var(--accent);">0%</strong>
+          </div>
+          <div class="progress-track" style="margin-top:0;height:8px;">
+            <div class="progress-fill" id="qyt-progress-fill" style="width:0%;"></div>
+          </div>
+        </div>
+
+        <!-- Submit Button -->
+        <button type="button" class="btn btn-primary btn-block btn-wrap" id="qyt-btn-submit" disabled style="opacity:0.55;cursor:not-allowed;">
+          رفع وجدولة الآن
+        </button>
       </div>
-
-      <div class="search-box">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-        <input type="search" class="input input-sm" id="ref-search-input" value="${U().escapeHtml(refSearch)}" placeholder="ابحث بالكلمة أو الموضوع أو الوسم...">
-      </div>
-
-      <div class="chip-rail">
-        <button type="button" class="chip ${refFilterCat === 'all' ? 'active' : ''}" data-ref-cat="all">الكل (${state.references.length})</button>
-        ${S().REF_CATEGORIES.map(c => `
-          <button type="button" class="chip ${refFilterCat === c.id ? 'active' : ''}" data-ref-cat="${c.id}">${U().escapeHtml(c.label)}</button>
-        `).join('')}
-      </div>
-
-      <div class="stack-sm">
-        ${filtered.length === 0
-          ? `<div class="empty-state">
-              <h3>لا توجد شواهد مطابقة</h3>
-              <p>أضف قصصك الملهمة وتشبيهاتك والآيات التي تستخدمها في صناعة محتواك.</p>
-              <button type="button" class="btn btn-primary btn-sm" id="btn-empty-new-ref">+ إضافة أول شاهد</button>
-            </div>`
-          : filtered.map(ref => `
-              <article class="card">
-                <div class="row-between" style="margin-bottom:6px;">
-                  <span class="badge badge-reel">${U().escapeHtml(catMap.get(ref.category) || 'شاهد')}</span>
-                  <button type="button" class="btn btn-soft btn-xs" data-copy-ref="${ref.id}">نسخ الشاهد</button>
-                </div>
-                <h3 style="margin:0 0 6px;font-size:0.98rem;font-weight:800;">${U().escapeHtml(ref.title)}</h3>
-                <div class="ref-content">${U().escapeHtml(ref.content)}</div>
-                ${ref.source ? `<div class="muted" style="font-size:0.78rem;margin-bottom:6px;">المصدر: ${U().escapeHtml(ref.source)}</div>` : ''}
-                ${ref.tags ? `<div class="row-wrap" style="gap:5px;margin-bottom:8px;">${ref.tags.split(/[,،]+/).map(t => t.trim()).filter(Boolean).map(t => `<span class="badge badge-neutral">#${U().escapeHtml(t)}</span>`).join('')}</div>` : ''}
-                <div class="row" style="justify-content:flex-end;">
-                  <button type="button" class="btn btn-secondary btn-xs" data-edit-ref="${ref.id}">تعديل</button>
-                  <button type="button" class="btn btn-danger btn-xs" data-del-ref="${ref.id}">حذف</button>
-                </div>
-              </article>
-            `).join('')
-        }
-      </div>
-    `;
-
-    document.getElementById('btn-new-ref').addEventListener('click', () => openReferenceModal(null, main));
-    const emptyBtn = document.getElementById('btn-empty-new-ref');
-    if (emptyBtn) emptyBtn.addEventListener('click', () => openReferenceModal(null, main));
-
-    const sInp = document.getElementById('ref-search-input');
-    sInp.addEventListener('input', () => {
-      refSearch = sInp.value;
-      renderReferences(main);
-      const next = document.getElementById('ref-search-input');
-      if (next) { next.focus(); next.setSelectionRange(next.value.length, next.value.length); }
-    });
-
-    main.querySelectorAll('[data-ref-cat]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        refFilterCat = btn.dataset.refCat;
-        renderReferences(main);
-      });
-    });
-
-    main.querySelectorAll('[data-copy-ref]').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const ref = S().getState().references.find(r => r.id === btn.dataset.copyRef);
-        if (!ref) return;
-        const text = ref.source ? `${ref.content}\n(${ref.source})` : ref.content;
-        await U().copyToClipboard(text);
-        U().toast('تم نسخ الشاهد للحافظة', 'success');
-      });
-    });
-
-    main.querySelectorAll('[data-edit-ref]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const ref = S().getState().references.find(r => r.id === btn.dataset.editRef);
-        if (ref) openReferenceModal(ref, main);
-      });
-    });
-
-    main.querySelectorAll('[data-del-ref]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        if (!confirm('هل تريد حذف هذا الشاهد؟')) return;
-        S().deleteReference(btn.dataset.delRef);
-        U().toast('تم حذف الشاهد', 'info');
-        renderReferences(main);
-      });
-    });
-  }
-
-  function openReferenceModal(existing, main) {
-    openModal(existing ? 'تعديل الشاهد' : 'إضافة شاهد جديد', `
-      <form id="form-ref" class="stack-md">
-        <div class="form-group">
-          <label class="form-label" for="rf-title">العنوان المختصر</label>
-          <input type="text" class="input" id="rf-title" required value="${U().escapeHtml(existing ? existing.title : '')}" placeholder="مثلاً: تشبيه السراج والرياح">
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="rf-cat">التصنيف</label>
-          <select class="select" id="rf-cat">
-            ${S().REF_CATEGORIES.map(c => `<option value="${c.id}" ${existing && existing.category === c.id ? 'selected' : ''}>${U().escapeHtml(c.label)}</option>`).join('')}
-          </select>
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="rf-content">النص الكامل للقصة أو الشاهد</label>
-          <textarea class="textarea" id="rf-content" required style="min-height:120px;" placeholder="اكتب النص هنا...">${U().escapeHtml(existing ? existing.content : '')}</textarea>
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="rf-source">المصدر / المرجع (اختياري)</label>
-          <input type="text" class="input" id="rf-source" value="${U().escapeHtml(existing ? existing.source : '')}" placeholder="السورة والآية، الكتاب، أو الموقف...">
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="rf-tags">وسوم للبحث السريع (مفصولة بفاصلة)</label>
-          <input type="text" class="input" id="rf-tags" value="${U().escapeHtml(existing ? existing.tags : '')}" placeholder="صبر، أمل، تربية، عادات">
-        </div>
-        <button type="submit" class="btn btn-primary btn-block">${existing ? 'حفظ التعديلات' : 'إضافة للمكتبة'}</button>
-      </form>
     `, (body) => {
-      body.querySelector('#form-ref').addEventListener('submit', (e) => {
-        e.preventDefault();
-        const payload = {
-          title: body.querySelector('#rf-title').value.trim(),
-          category: body.querySelector('#rf-cat').value,
-          content: body.querySelector('#rf-content').value.trim(),
-          source: body.querySelector('#rf-source').value.trim(),
-          tags: body.querySelector('#rf-tags').value.trim()
-        };
-        if (existing) S().updateReference(existing.id, payload);
-        else S().addReference(payload);
-        closeModal();
-        U().toast(existing ? 'تم تحديث الشاهد' : 'تمت إضافة الشاهد للمكتبة', 'success');
-        renderReferences(main);
+      const authBanner = body.querySelector('#qyt-auth-banner');
+      const successBanner = body.querySelector('#qyt-success-banner');
+      const videoSlot = body.querySelector('#qyt-video-slot');
+      const thumbSlot = body.querySelector('#qyt-thumb-slot');
+      const titleInput = body.querySelector('#qyt-title');
+      const descInput = body.querySelector('#qyt-desc');
+      const modeSchedBtn = body.querySelector('#qyt-mode-schedule');
+      const modeDirectBtn = body.querySelector('#qyt-mode-direct');
+      const scheduleBox = body.querySelector('#qyt-schedule-box');
+      const directBox = body.querySelector('#qyt-direct-box');
+      const publishAtInput = body.querySelector('#qyt-publish-at');
+      const privacySelect = body.querySelector('#qyt-privacy-select');
+      const progWrap = body.querySelector('#qyt-progress-wrap');
+      const progStage = body.querySelector('#qyt-progress-stage');
+      const progPct = body.querySelector('#qyt-progress-pct');
+      const progFill = body.querySelector('#qyt-progress-fill');
+      const submitBtn = body.querySelector('#qyt-btn-submit');
+
+      function updateSubmitState(isUploading = false) {
+        const online = YT ? YT.isOnline() : navigator.onLine !== false;
+        const clientId = YT ? YT.getClientId() : '';
+        const canSubmit = !isUploading && online && Boolean(clientId) && Boolean(selectedVideoFile);
+        submitBtn.disabled = !canSubmit;
+        submitBtn.style.opacity = canSubmit ? '' : '0.55';
+        submitBtn.style.cursor = canSubmit ? '' : 'not-allowed';
+        if (!isUploading) {
+          submitBtn.textContent = uploadMode === 'schedule' ? 'رفع وجدولة الآن' : 'رفع الفيديو الآن';
+        }
+      }
+
+      function renderAuthBanner() {
+        const online = YT ? YT.isOnline() : navigator.onLine !== false;
+        const clientId = YT ? YT.getClientId() : '';
+        const signedIn = YT ? YT.isSignedIn() : false;
+
+        if (!online) {
+          authBanner.innerHTML = `
+            <div class="yt-notice-box" id="qyt-offline-notice" style="margin-bottom:0;">
+              <strong>أنت غير متصل بالإنترنت حالياً:</strong> يتطلب الرفع إلى يوتيوب اتصالاً بالشبكة، ويمكنك الاستمرار في استخدام باقي التطبيق أوفلاين كالمعتاد.
+            </div>
+          `;
+        } else if (!clientId) {
+          authBanner.innerHTML = `
+            <div class="yt-notice-box" id="qyt-no-client-notice" style="margin-bottom:0;">
+              <div style="margin-bottom:8px;">لم يتم حفظ <strong>Google OAuth Client ID</strong> بعد. أضفه من الإعدادات لتفعيل الرفع السريع.</div>
+              <button type="button" class="btn btn-soft btn-xs" id="qyt-go-settings">فتح إعدادات ربط يوتيوب</button>
+            </div>
+          `;
+          authBanner.querySelector('#qyt-go-settings').addEventListener('click', () => openSettingsModal());
+        } else if (!signedIn) {
+          authBanner.innerHTML = `
+            <div class="yt-notice-box" id="qyt-reauth-notice" style="margin-bottom:0;">
+              <div class="row-between" style="flex-wrap:wrap;gap:8px;">
+                <span>جلسة يوتيوب غير متصلة أو منتهية حالياً.</span>
+                <button type="button" class="btn btn-primary btn-xs" id="qyt-btn-signin">تجديد الدخول بحساب يوتيوب</button>
+              </div>
+            </div>
+          `;
+          const btn = authBanner.querySelector('#qyt-btn-signin');
+          btn.addEventListener('click', async () => {
+            try {
+              btn.disabled = true;
+              btn.textContent = 'جاري الدخول...';
+              await YT.signIn(clientId, 'consent');
+              U().toast('تم تجديد الدخول بحساب يوتيوب بنجاح!', 'success');
+              renderAuthBanner();
+              updateSubmitState();
+            } catch (err) {
+              btn.disabled = false;
+              btn.textContent = 'تجديد الدخول بحساب يوتيوب';
+              U().toast(err.message || 'تعذّر تسجيل الدخول بحساب يوتيوب', 'error');
+            }
+          });
+        } else {
+          authBanner.innerHTML = `
+            <div class="row-between" style="padding:8px 11px;border-radius:10px;background:var(--success-soft);border:1px solid rgba(27,135,88,0.28);">
+              <span style="font-size:0.8rem;font-weight:700;color:var(--success);">✓ حساب يوتيوب متصل وجاهز للرفع</span>
+              <button type="button" class="btn btn-secondary btn-xs" id="qyt-btn-reauth-alt">تجديد الجلسة</button>
+            </div>
+          `;
+          authBanner.querySelector('#qyt-btn-reauth-alt').addEventListener('click', async () => {
+            try {
+              await YT.signIn(clientId, 'consent');
+              U().toast('تم تجديد جلسة يوتيوب بنجاح', 'success');
+            } catch (err) {
+              U().toast(err.message || 'تعذّر تجديد الجلسة', 'error');
+            }
+          });
+        }
+      }
+
+      function renderVideoSlot() {
+        if (selectedVideoFile) {
+          videoSlot.innerHTML = `
+            <div class="yt-file-pill" id="qyt-video-selected">
+              <div style="min-width:0;flex:1;">
+                <div class="media-filename">${U().escapeHtml(selectedVideoFile.name)}</div>
+                <span class="muted" style="font-size:0.72rem;">${U().formatBytes(selectedVideoFile.size)} • جاهز للرفع المباشر</span>
+              </div>
+              <button type="button" class="btn btn-danger btn-xs" id="qyt-video-clear">تغيير</button>
+            </div>
+          `;
+          videoSlot.querySelector('#qyt-video-clear').addEventListener('click', () => {
+            selectedVideoFile = null;
+            renderVideoSlot();
+            updateSubmitState();
+          });
+        } else {
+          videoSlot.innerHTML = `
+            <label class="upload-drop" style="padding:13px;margin-bottom:0;">
+              <input type="file" id="qyt-video-input" accept="video/*">
+              <strong style="font-size:0.86rem;">اختر ملف الفيديو الجاهز للرفع</strong>
+              <span class="muted" style="font-size:0.73rem;">يُرفع مباشرة إلى يوتيوب دون تخزينه في مساحة التطبيق</span>
+            </label>
+          `;
+          videoSlot.querySelector('#qyt-video-input').addEventListener('change', (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+            selectedVideoFile = file;
+            if (!titleManuallyEdited || !titleInput.value.trim()) {
+              titleInput.value = stripExtension(file.name);
+            }
+            renderVideoSlot();
+            updateSubmitState();
+          });
+        }
+      }
+
+      function renderThumbSlot() {
+        if (selectedThumbFile) {
+          revokeThumbUrl();
+          thumbPreviewUrl = URL.createObjectURL(selectedThumbFile);
+          thumbSlot.innerHTML = `
+            <div class="yt-file-pill" id="qyt-thumb-selected">
+              <img src="${thumbPreviewUrl}" alt="Thumbnail" style="width:68px;height:38px;object-fit:cover;border-radius:6px;flex-shrink:0;">
+              <div style="min-width:0;flex:1;">
+                <div class="media-filename">${U().escapeHtml(selectedThumbFile.name)}</div>
+                <span class="muted" style="font-size:0.72rem;">${U().formatBytes(selectedThumbFile.size)}</span>
+              </div>
+              <button type="button" class="btn btn-danger btn-xs" id="qyt-thumb-clear">حذف</button>
+            </div>
+          `;
+          thumbSlot.querySelector('#qyt-thumb-clear').addEventListener('click', () => {
+            selectedThumbFile = null;
+            revokeThumbUrl();
+            renderThumbSlot();
+          });
+        } else {
+          thumbSlot.innerHTML = `
+            <label class="upload-drop" style="padding:11px;margin-bottom:0;">
+              <input type="file" id="qyt-thumb-input" accept="image/jpeg,image/png,image/webp,image/*">
+              <strong style="font-size:0.84rem;">اختر صورة مصغرة (Thumbnail)</strong>
+              <span class="muted" style="font-size:0.72rem;">تُرفع تلقائياً فور اكتمال رفع الفيديو</span>
+            </label>
+          `;
+          thumbSlot.querySelector('#qyt-thumb-input').addEventListener('change', (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+            selectedThumbFile = file;
+            renderThumbSlot();
+          });
+        }
+      }
+
+      titleInput.addEventListener('input', () => {
+        titleManuallyEdited = titleInput.value.trim().length > 0;
       });
+
+      modeSchedBtn.addEventListener('click', () => {
+        uploadMode = 'schedule';
+        modeSchedBtn.classList.add('active');
+        modeDirectBtn.classList.remove('active');
+        scheduleBox.hidden = false;
+        directBox.hidden = true;
+        updateSubmitState();
+      });
+
+      modeDirectBtn.addEventListener('click', () => {
+        uploadMode = 'direct';
+        modeDirectBtn.classList.add('active');
+        modeSchedBtn.classList.remove('active');
+        scheduleBox.hidden = true;
+        directBox.hidden = false;
+        updateSubmitState();
+      });
+
+      privacySelect.addEventListener('change', () => {
+        directPrivacy = privacySelect.value === 'private' ? 'private' : 'unlisted';
+      });
+
+      submitBtn.addEventListener('click', async () => {
+        if (!YT || !selectedVideoFile) return;
+        const title = titleInput.value.trim();
+        if (!title) {
+          U().toast('يرجى كتابة عنوان الفيديو أولاً', 'error');
+          titleInput.focus();
+          return;
+        }
+        const description = descInput.value;
+        const publishAtLocal = publishAtInput.value;
+        const effectiveMode = uploadMode === 'schedule' ? 'schedule' : directPrivacy;
+
+        successBanner.hidden = true;
+        progWrap.hidden = false;
+        updateSubmitState(true);
+        submitBtn.textContent = 'جاري الرفع...';
+
+        try {
+          const result = await YT.uploadAndSchedule({
+            videoBlob: selectedVideoFile,
+            thumbBlob: selectedThumbFile,
+            title,
+            description,
+            publishAtLocal,
+            mode: effectiveMode,
+            onStage: (msg) => { progStage.textContent = msg; },
+            onProgress: (pct) => {
+              progPct.textContent = `${pct}%`;
+              progFill.style.width = `${pct}%`;
+            }
+          });
+
+          // Clear file references from memory (never persisted in IndexedDB)
+          selectedVideoFile = null;
+          selectedThumbFile = null;
+          revokeThumbUrl();
+          renderVideoSlot();
+          renderThumbSlot();
+          renderAuthBanner();
+
+          // Lightweight Publishing Schedule integration (no full project created)
+          const isSched = effectiveMode === 'schedule';
+          const datePart = isSched && publishAtLocal ? publishAtLocal.slice(0, 10) : U().todayIso();
+          const timePart = isSched && publishAtLocal && publishAtLocal.length >= 16 ? publishAtLocal.slice(11, 16) : '';
+          const privacyAr = effectiveMode === 'unlisted' ? 'غير مدرج للمراجعة' : 'خاص للمراجعة';
+          const noteText = isSched
+            ? `رفع سريع ومجدول على يوتيوب${timePart ? ` الساعة ${timePart}` : ''}${result.videoId ? ` (ID: ${result.videoId})` : ''}`
+            : `رفع سريع على يوتيوب (${privacyAr})${result.videoId ? ` (ID: ${result.videoId})` : ''}`;
+
+          S().addScheduleItem({
+            date: datePart,
+            projectId: '',
+            title,
+            platforms: ['youtube'],
+            status: 'planned',
+            notes: noteText
+          });
+
+          successBanner.hidden = false;
+          successBanner.innerHTML = `
+            <div class="yt-success-box stack-sm">
+              <div>
+                ${isSched ? 'تم رفع الفيديو وجدولته على يوتيوب بنجاح!' : `تم رفع الفيديو على يوتيوب (${privacyAr}) بنجاح!`}
+                ${result.videoId ? `<br><span style="font-weight:500;">معرّف الفيديو: <code style="direction:ltr;">${U().escapeHtml(result.videoId)}</code></span>` : ''}
+              </div>
+              <div class="row-wrap">
+                <button type="button" class="btn btn-secondary btn-xs" id="qyt-open-schedule">عرض في جدول النشر</button>
+                <button type="button" class="btn btn-soft btn-xs" id="qyt-done-close">إغلاق</button>
+              </div>
+            </div>
+          `;
+          successBanner.querySelector('#qyt-open-schedule').addEventListener('click', () => {
+            selectedDateIso = datePart;
+            const dObj = new Date(`${datePart}T12:00:00`);
+            if (!Number.isNaN(dObj.getTime())) {
+              calYear = dObj.getFullYear();
+              calMonth = dObj.getMonth();
+            }
+            closeModal();
+            window.OswaApp.navigate('schedule');
+          });
+          successBanner.querySelector('#qyt-done-close').addEventListener('click', closeModal);
+
+          if (result.thumbnailWarning) {
+            U().toast(result.thumbnailWarning, 'info');
+          } else {
+            U().toast(isSched ? 'تم الرفع والجدولة وإضافته لجدول النشر!' : 'تم الرفع وإضافته لجدول النشر!', 'success');
+          }
+          updateSubmitState(false);
+        } catch (err) {
+          progStage.textContent = err.message || 'تعذّر الرفع إلى يوتيوب';
+          U().toast(err.message || 'تعذّر الرفع إلى يوتيوب', 'error');
+          renderAuthBanner();
+          updateSubmitState(false);
+        }
+      });
+
+      renderAuthBanner();
+      renderVideoSlot();
+      renderThumbSlot();
+      updateSubmitState();
+    }, () => {
+      revokeThumbUrl();
+      selectedVideoFile = null;
+      selectedThumbFile = null;
     });
   }
 
   /* ========================================================================
-     4. SERIES & PUBLISHING SCHEDULE (السلاسل وجدول النشر)
+     3. SERIES (السلاسل)
      ======================================================================== */
-  function renderSeriesAndSchedule(main) {
-    main.innerHTML = `
-      <div class="section-header">
-        <div>
-          <h2 class="section-title">السلاسل وجدول النشر</h2>
-          <p class="section-subtitle">رتّب حلقاتك وتابع انتظامك الشهري</p>
-        </div>
-      </div>
-
-      <div class="segmented-tabs">
-        <button type="button" class="seg-tab inline ${seriesSubTab === 'series' ? 'active' : ''}" id="subtab-series">السلاسل</button>
-        <button type="button" class="seg-tab inline ${seriesSubTab === 'schedule' ? 'active' : ''}" id="subtab-schedule">جدول النشر</button>
-      </div>
-
-      <div id="series-schedule-content"></div>
-    `;
-
-    document.getElementById('subtab-series').addEventListener('click', () => {
-      seriesSubTab = 'series';
-      renderSeriesAndSchedule(main);
-    });
-    document.getElementById('subtab-schedule').addEventListener('click', () => {
-      seriesSubTab = 'schedule';
-      renderSeriesAndSchedule(main);
-    });
-
-    const slot = document.getElementById('series-schedule-content');
-    if (seriesSubTab === 'series') renderSeriesSubTab(slot, main);
-    else renderScheduleSubTab(slot, main);
-  }
-
-  function renderSeriesSubTab(slot, main) {
+  function renderSeries(main) {
     const state = S().getState();
     const stageLabels = new Map(S().STAGES.map(s => [s.id, s.label]));
 
-    slot.innerHTML = `
-      <div class="row-between" style="margin-bottom:12px;">
-        <span class="muted">${state.series.length} سلاسل حالية</span>
+    main.innerHTML = `
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">السلاسل</h2>
+          <p class="section-subtitle">رتّب حلقاتك بالترتيب وتابع نسبة الإنجاز (${state.series.length} سلاسل)</p>
+        </div>
         <button type="button" class="btn btn-primary btn-sm" id="btn-new-series">+ سلسلة جديدة</button>
       </div>
 
@@ -756,27 +991,27 @@ window.OswaSections = (() => {
     const emptyBtn = document.getElementById('btn-empty-new-series');
     if (emptyBtn) emptyBtn.addEventListener('click', () => openSeriesModal(null, main));
 
-    slot.querySelectorAll('[data-edit-series]').forEach(btn => {
+    main.querySelectorAll('[data-edit-series]').forEach(btn => {
       btn.addEventListener('click', () => {
         const sr = S().getState().series.find(s => s.id === btn.dataset.editSeries);
         if (sr) openSeriesModal(sr, main);
       });
     });
 
-    slot.querySelectorAll('[data-del-series]').forEach(btn => {
+    main.querySelectorAll('[data-del-series]').forEach(btn => {
       btn.addEventListener('click', () => {
         if (!confirm('سيتم حذف السلسلة وفك ارتباط حلقاتها (بدون حذف المشاريع). متابعة؟')) return;
         S().deleteSeries(btn.dataset.delSeries);
         U().toast('تم حذف السلسلة', 'info');
-        renderSeriesAndSchedule(main);
+        renderSeries(main);
       });
     });
 
-    slot.querySelectorAll('[data-open-ep]').forEach(el => {
+    main.querySelectorAll('[data-open-ep]').forEach(el => {
       el.addEventListener('click', () => window.OswaApp.openWorkspace(el.dataset.openEp));
     });
 
-    slot.querySelectorAll('[data-add-ep-to]').forEach(btn => {
+    main.querySelectorAll('[data-add-ep-to]').forEach(btn => {
       btn.addEventListener('click', () => openNewProjectModal(btn.dataset.addEpTo));
     });
   }
@@ -810,12 +1045,15 @@ window.OswaSections = (() => {
         else S().addSeries(payload);
         closeModal();
         U().toast(existing ? 'تم تحديث السلسلة' : 'تم إنشاء السلسلة', 'success');
-        renderSeriesAndSchedule(main);
+        renderSeries(main);
       });
     });
   }
 
-  function renderScheduleSubTab(slot, main) {
+  /* ========================================================================
+     4. PUBLISHING SCHEDULE (جدول النشر)
+     ======================================================================== */
+  function renderSchedule(main) {
     const state = S().getState();
     const monthNames = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
     const weekdays = ['سبت', 'أحد', 'إثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة'];
@@ -856,7 +1094,15 @@ window.OswaSections = (() => {
     const dayItems = byDate[selectedDateIso] || [];
     const platMap = new Map(S().PLATFORMS.map(p => [p.id, p.label]));
 
-    slot.innerHTML = `
+    main.innerHTML = `
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">جدول النشر</h2>
+          <p class="section-subtitle">تابع مواعيد نشر فيديوهاتك وانتظامك الشهري</p>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-top-add-schedule">+ جدولة</button>
+      </div>
+
       <div class="pipeline-stats" style="margin-bottom:12px;">
         <div class="stat-tile">
           <div class="stat-value">${monthItems.length}</div>
@@ -927,28 +1173,30 @@ window.OswaSections = (() => {
       </div>
     `;
 
+    document.getElementById('btn-top-add-schedule').addEventListener('click', () => openScheduleModal(selectedDateIso, main));
+
     document.getElementById('cal-prev').addEventListener('click', () => {
       calMonth -= 1;
       if (calMonth < 0) { calMonth = 11; calYear -= 1; }
-      renderSeriesAndSchedule(main);
+      renderSchedule(main);
     });
 
     document.getElementById('cal-next').addEventListener('click', () => {
       calMonth += 1;
       if (calMonth > 11) { calMonth = 0; calYear += 1; }
-      renderSeriesAndSchedule(main);
+      renderSchedule(main);
     });
 
-    slot.querySelectorAll('[data-cal-day]').forEach(btn => {
+    main.querySelectorAll('[data-cal-day]').forEach(btn => {
       btn.addEventListener('click', () => {
         selectedDateIso = btn.dataset.calDay;
-        renderSeriesAndSchedule(main);
+        renderSchedule(main);
       });
     });
 
     document.getElementById('btn-add-schedule').addEventListener('click', () => openScheduleModal(selectedDateIso, main));
 
-    slot.querySelectorAll('[data-toggle-sch]').forEach(btn => {
+    main.querySelectorAll('[data-toggle-sch]').forEach(btn => {
       btn.addEventListener('click', () => {
         const item = S().getState().schedule.find(s => s.id === btn.dataset.toggleSch);
         if (!item) return;
@@ -958,20 +1206,20 @@ window.OswaSections = (() => {
           S().updateProject(item.projectId, { stage: 'published' });
         }
         U().toast(nextStatus === 'published' ? 'تم التحديد كمنشور' : 'تمت الإعادة كمجدول', 'success');
-        renderSeriesAndSchedule(main);
+        renderSchedule(main);
       });
     });
 
-    slot.querySelectorAll('[data-open-sch-proj]').forEach(btn => {
+    main.querySelectorAll('[data-open-sch-proj]').forEach(btn => {
       btn.addEventListener('click', () => window.OswaApp.openWorkspace(btn.dataset.openSchProj));
     });
 
-    slot.querySelectorAll('[data-del-sch]').forEach(btn => {
+    main.querySelectorAll('[data-del-sch]').forEach(btn => {
       btn.addEventListener('click', () => {
         if (!confirm('هل تريد حذف هذا الموعد من الجدول؟')) return;
         S().deleteScheduleItem(btn.dataset.delSch);
         U().toast('تم حذف الموعد', 'info');
-        renderSeriesAndSchedule(main);
+        renderSchedule(main);
       });
     });
   }
@@ -1050,7 +1298,7 @@ window.OswaSections = (() => {
         selectedDateIso = pickedDate;
         closeModal();
         U().toast('تمت إضافة الموعد إلى جدول النشر', 'success');
-        renderSeriesAndSchedule(main);
+        renderSchedule(main);
       });
     });
   }
@@ -1162,7 +1410,7 @@ window.OswaSections = (() => {
           <strong style="font-size:0.92rem;color:var(--accent);">النسخ الاحتياطي (محلي + Google Drive)</strong>
           <div class="card stack-sm" style="margin-top:0;">
             <p class="muted" style="margin:0;font-size:0.8rem;">
-              يصدّر كافة البيانات النصية (المشاريع، السكريبتات، المشاهد والتوقيتات، الأفكار، الشواهد، السلاسل، الجدول) في ملف JSON يمكنك حفظه مباشرة على Google Drive أو جهازك.
+              يصدّر كافة البيانات النصية (المشاريع، السكريبتات، المشاهد والتوقيتات، الأفكار، السلاسل، جدول النشر) في ملف JSON يمكنك حفظه مباشرة على Google Drive أو جهازك.
             </p>
             <button type="button" class="btn btn-primary btn-block" id="set-backup-export">
               حفظ على Google Drive / مشاركة النسخة
@@ -1471,8 +1719,9 @@ window.OswaSections = (() => {
   return {
     renderProjects,
     renderIdeas,
-    renderReferences,
-    renderSeriesAndSchedule,
+    renderSeries,
+    renderSchedule,
+    openQuickYouTubeModal,
     openSettingsModal,
     showPinLockScreen,
     closeModal
