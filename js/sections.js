@@ -78,6 +78,15 @@ window.OswaSections = (() => {
       return true;
     });
 
+    const quickScheduledAll = Array.isArray(state.quickScheduled) ? state.quickScheduled : [];
+    const filteredQuickScheduled = quickScheduledAll.filter(q => {
+      if (projSearch.trim()) {
+        const query = projSearch.trim().toLowerCase();
+        if (!`${q.title} ${q.description || ''} ${q.videoId || ''}`.toLowerCase().includes(query)) return false;
+      }
+      return true;
+    });
+
     const stageCounts = {};
     S().STAGES.forEach(st => { stageCounts[st.id] = 0; });
     allProjects.forEach(p => {
@@ -85,9 +94,134 @@ window.OswaSections = (() => {
         stageCounts[p.stage] = (stageCounts[p.stage] || 0) + 1;
       }
     });
+    stageCounts['scheduled'] = (stageCounts['scheduled'] || 0) + quickScheduledAll.length;
 
     const inProgressCount = allProjects.filter(p => p.stage !== 'published').length;
     const publishedCount = allProjects.filter(p => p.stage === 'published').length;
+
+    const renderProjectCard = (p) => {
+      const stageObj = S().STAGES.find(s => s.id === p.stage) || S().STAGES[0];
+      const stats = S().getProjectScriptStats(p);
+      const doneChecks = (p.checklist || []).filter(c => c.done).length;
+      const totalChecks = (p.checklist || []).length || 5;
+      const pct = Math.round((doneChecks / totalChecks) * 100);
+      const sr = p.seriesId ? seriesMap.get(p.seriesId) : null;
+      const mediaStat = mediaByProject[p.id];
+      const ytInfo = (p.publishMeta && p.publishMeta.youtube) || {};
+      const hasYtVideoId = Boolean(ytInfo.lastVideoId);
+      const schedLabel = ytInfo.lastScheduledIso || ytInfo.publishAtLocal;
+
+      return `
+        <article class="project-card" data-open-project="${p.id}">
+          <div class="row-between" style="margin-bottom:7px;flex-wrap:wrap;">
+            <div class="row-wrap" style="gap:5px;">
+              <span class="badge ${p.type === 'long' ? 'badge-long' : 'badge-reel'}">${p.type === 'long' ? 'حلقة طويلة' : 'ريلز'}</span>
+              <span class="badge badge-stage" data-stage="${p.stage}">${U().escapeHtml(stageObj.label)}</span>
+              ${sr ? `<span class="badge badge-neutral">${U().escapeHtml(sr.title)}${p.episodeNumber ? ` • ح${p.episodeNumber}` : ''}</span>` : ''}
+            </div>
+            <select class="select input-sm" data-quick-stage="${p.id}" style="width:auto;padding:4px 8px;font-size:0.74rem;" aria-label="تغيير المرحلة">
+              ${S().STAGES.map(st => `<option value="${st.id}" ${p.stage === st.id ? 'selected' : ''}>${U().escapeHtml(st.label)}</option>`).join('')}
+            </select>
+          </div>
+
+          <h3 class="project-card-title">${U().escapeHtml(p.title)}</h3>
+
+          <div class="project-meta">
+            <span>${stats.words} كلمة (~${U().formatDurationAr(stats.durationSec)})</span>
+            <span>•</span>
+            <span>${(p.scenes || []).length} مشاهد</span>
+            ${mediaStat ? `<span>•</span><span>${mediaStat.count} ملفات (${U().formatBytes(mediaStat.bytes)})</span>` : ''}
+          </div>
+
+          ${p.stage === 'scheduled' && hasYtVideoId ? `
+            <div class="row-between yt-scheduled-footer" style="margin-top:9px;flex-wrap:wrap;gap:6px;">
+              <span class="muted" style="font-size:0.74rem;">
+                ${schedLabel ? `موعد النشر: ${U().escapeHtml(U().formatDateTimeAr(schedLabel))}` : `معرّف يوتيوب: ${U().escapeHtml(ytInfo.lastVideoId)}`}
+              </span>
+              <button type="button" class="btn btn-soft btn-xs" data-yt-edit-project="${p.id}">
+                تعديل على يوتيوب
+              </button>
+            </div>
+          ` : ''}
+
+          <div class="progress-track">
+            <div class="progress-fill" style="width:${pct}%;"></div>
+          </div>
+        </article>
+      `;
+    };
+
+    const renderQuickScheduledCard = (item) => {
+      const timeText = item.publishAt || item.publishAtLocal;
+      return `
+        <article class="project-card quick-scheduled-card" data-quick-card="${item.id}" style="cursor:default;">
+          <div class="row-between" style="margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+            <div class="row-wrap" style="gap:5px;">
+              <span class="badge badge-quick-yt">رفع سريع</span>
+              <span class="badge badge-stage" data-stage="scheduled">مجدول</span>
+            </div>
+            <button type="button" class="btn btn-danger btn-xs" data-del-quick-sch="${item.id}" title="إزالة السجل من القائمة">حذف السجل</button>
+          </div>
+
+          <div class="row" style="align-items:flex-start;gap:10px;">
+            ${item.thumbnailDataUrl ? `
+              <img src="${item.thumbnailDataUrl}" alt="${U().escapeHtml(item.title)}" class="quick-sched-thumb">
+            ` : ''}
+            <div style="flex:1;min-width:0;">
+              <h3 class="project-card-title" style="margin-bottom:4px;">${U().escapeHtml(item.title)}</h3>
+              ${timeText ? `<div class="muted" style="font-size:0.78rem;color:var(--accent);font-weight:700;">موعد النشر: ${U().escapeHtml(U().formatDateTimeAr(timeText))}</div>` : ''}
+              ${item.videoId ? `<div class="muted" style="font-size:0.72rem;margin-top:2px;">YouTube ID: <code style="direction:ltr;">${U().escapeHtml(item.videoId)}</code></div>` : ''}
+            </div>
+          </div>
+
+          ${item.description ? `<p class="muted" style="margin:8px 0 0;font-size:0.78rem;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${U().escapeHtml(item.description)}</p>` : ''}
+
+          ${item.videoId ? `
+            <div class="row" style="margin-top:10px;justify-content:flex-end;">
+              <button type="button" class="btn btn-primary btn-xs" data-yt-edit-quick="${item.id}">
+                تعديل على يوتيوب
+              </button>
+            </div>
+          ` : ''}
+        </article>
+      `;
+    };
+
+    let listHtml = '';
+    if (projFilterStage === 'scheduled') {
+      const combined = [
+        ...filtered.map(p => {
+          const yt = (p.publishMeta && p.publishMeta.youtube) || {};
+          const rawTime = yt.lastScheduledIso || yt.publishAtLocal || '';
+          const ts = rawTime ? new Date(rawTime).getTime() : Number.MAX_SAFE_INTEGER;
+          return { kind: 'project', sortTs: Number.isNaN(ts) ? Number.MAX_SAFE_INTEGER : ts, data: p };
+        }),
+        ...filteredQuickScheduled.map(q => {
+          const rawTime = q.publishAt || q.publishAtLocal || '';
+          const ts = rawTime ? new Date(rawTime).getTime() : Number.MAX_SAFE_INTEGER;
+          return { kind: 'quick', sortTs: Number.isNaN(ts) ? Number.MAX_SAFE_INTEGER : ts, data: q };
+        })
+      ];
+      combined.sort((a, b) => a.sortTs - b.sortTs);
+
+      listHtml = combined.length === 0
+        ? `<div class="empty-state">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="4" width="20" height="16" rx="3"></rect><polygon points="10 9 15 12 10 15 10 9"></polygon></svg>
+            <h3>لا توجد فيديوهات مجدولة حالياً</h3>
+            <p>يمكنك جدولة فيديو من داخل أي مشروع أو عبر زر «رفع سريع ليوتيوب» بالأعلى.</p>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-empty-new-proj">+ إنشاء مشروع جديد</button>
+          </div>`
+        : combined.map(entry => entry.kind === 'quick' ? renderQuickScheduledCard(entry.data) : renderProjectCard(entry.data)).join('');
+    } else {
+      listHtml = filtered.length === 0
+        ? `<div class="empty-state">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="4" width="20" height="16" rx="3"></rect><polygon points="10 9 15 12 10 15 10 9"></polygon></svg>
+            <h3>لا توجد مشاريع مطابقة</h3>
+            <p>أنشئ مشروعك الأول واختر قالب ريلز أو حلقة طويلة لبدء الكتابة فوراً.</p>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-empty-new-proj">+ إنشاء مشروع جديد</button>
+          </div>`
+        : filtered.map(renderProjectCard).join('');
+    }
 
     main.innerHTML = `
       <div class="section-header" style="margin-bottom:10px;">
@@ -147,50 +281,7 @@ window.OswaSections = (() => {
       </div>
 
       <div class="stack-md" id="projects-list">
-        ${filtered.length === 0
-          ? `<div class="empty-state">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="4" width="20" height="16" rx="3"></rect><polygon points="10 9 15 12 10 15 10 9"></polygon></svg>
-              <h3>لا توجد مشاريع مطابقة</h3>
-              <p>أنشئ مشروعك الأول واختر قالب ريلز أو حلقة طويلة لبدء الكتابة فوراً.</p>
-              <button type="button" class="btn btn-primary btn-sm" id="btn-empty-new-proj">+ إنشاء مشروع جديد</button>
-            </div>`
-          : filtered.map(p => {
-              const stageObj = S().STAGES.find(s => s.id === p.stage) || S().STAGES[0];
-              const stats = S().getProjectScriptStats(p);
-              const doneChecks = (p.checklist || []).filter(c => c.done).length;
-              const totalChecks = (p.checklist || []).length || 5;
-              const pct = Math.round((doneChecks / totalChecks) * 100);
-              const sr = p.seriesId ? seriesMap.get(p.seriesId) : null;
-              const mediaStat = mediaByProject[p.id];
-              return `
-                <article class="project-card" data-open-project="${p.id}">
-                  <div class="row-between" style="margin-bottom:7px;flex-wrap:wrap;">
-                    <div class="row-wrap" style="gap:5px;">
-                      <span class="badge ${p.type === 'long' ? 'badge-long' : 'badge-reel'}">${p.type === 'long' ? 'حلقة طويلة' : 'ريلز'}</span>
-                      <span class="badge badge-stage" data-stage="${p.stage}">${U().escapeHtml(stageObj.label)}</span>
-                      ${sr ? `<span class="badge badge-neutral">${U().escapeHtml(sr.title)}${p.episodeNumber ? ` • ح${p.episodeNumber}` : ''}</span>` : ''}
-                    </div>
-                    <select class="select input-sm" data-quick-stage="${p.id}" style="width:auto;padding:4px 8px;font-size:0.74rem;" aria-label="تغيير المرحلة">
-                      ${S().STAGES.map(st => `<option value="${st.id}" ${p.stage === st.id ? 'selected' : ''}>${U().escapeHtml(st.label)}</option>`).join('')}
-                    </select>
-                  </div>
-
-                  <h3 class="project-card-title">${U().escapeHtml(p.title)}</h3>
-
-                  <div class="project-meta">
-                    <span>${stats.words} كلمة (~${U().formatDurationAr(stats.durationSec)})</span>
-                    <span>•</span>
-                    <span>${(p.scenes || []).length} مشاهد</span>
-                    ${mediaStat ? `<span>•</span><span>${mediaStat.count} ملفات (${U().formatBytes(mediaStat.bytes)})</span>` : ''}
-                  </div>
-
-                  <div class="progress-track">
-                    <div class="progress-fill" style="width:${pct}%;"></div>
-                  </div>
-                </article>
-              `;
-            }).join('')
-        }
+        ${listHtml}
       </div>
     `;
 
@@ -230,6 +321,30 @@ window.OswaSections = (() => {
         e.stopPropagation();
         S().updateProject(sel.dataset.quickStage, { stage: sel.value });
         U().toast('تم تحديث المرحلة', 'success');
+        renderProjects(main);
+      });
+    });
+
+    main.querySelectorAll('[data-yt-edit-project]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openEditYouTubeModal({ sourceType: 'project', id: btn.dataset.ytEditProject, main });
+      });
+    });
+
+    main.querySelectorAll('[data-yt-edit-quick]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openEditYouTubeModal({ sourceType: 'quick', id: btn.dataset.ytEditQuick, main });
+      });
+    });
+
+    main.querySelectorAll('[data-del-quick-sch]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!confirm('سيتم إزالة هذا السجل من قائمة المجدول محلياً فقط (لن يُحذف الفيديو من يوتيوب). متابعة؟')) return;
+        S().deleteQuickScheduled(btn.dataset.delQuickSch);
+        U().toast('تم حذف السجل من القائمة', 'info');
         renderProjects(main);
       });
     });
@@ -838,6 +953,12 @@ window.OswaSections = (() => {
             }
           });
 
+          // Capture lightweight compressed thumbnail preview before clearing memory (never store heavy video in IndexedDB)
+          const isSched = effectiveMode === 'schedule';
+          const thumbDataUrl = isSched && selectedThumbFile
+            ? await U().compressImageToDataUrl(selectedThumbFile, 320, 0.72)
+            : '';
+
           // Clear file references from memory (never persisted in IndexedDB)
           selectedVideoFile = null;
           selectedThumbFile = null;
@@ -846,8 +967,23 @@ window.OswaSections = (() => {
           renderThumbSlot();
           renderAuthBanner();
 
+          // Record lightweight scheduled entry in localStorage for Scheduled tab (مجدول)
+          if (isSched) {
+            S().addQuickScheduled({
+              videoId: result.videoId,
+              title,
+              description,
+              publishAt: result.publishAtIso,
+              publishAtLocal,
+              thumbnailDataUrl: thumbDataUrl
+            });
+            const mainEl = document.getElementById('app-main');
+            if (mainEl && window.OswaApp && window.OswaApp.getCurrentSection() === 'projects' && !mainEl.classList.contains('workspace-open')) {
+              renderProjects(mainEl);
+            }
+          }
+
           // Lightweight Publishing Schedule integration (no full project created)
-          const isSched = effectiveMode === 'schedule';
           const datePart = isSched && publishAtLocal ? publishAtLocal.slice(0, 10) : U().todayIso();
           const timePart = isSched && publishAtLocal && publishAtLocal.length >= 16 ? publishAtLocal.slice(11, 16) : '';
           const privacyAr = effectiveMode === 'unlisted' ? 'غير مدرج للمراجعة' : 'خاص للمراجعة';
@@ -892,7 +1028,7 @@ window.OswaSections = (() => {
           if (result.thumbnailWarning) {
             U().toast(result.thumbnailWarning, 'info');
           } else {
-            U().toast(isSched ? 'تم الرفع والجدولة وإضافته لجدول النشر!' : 'تم الرفع وإضافته لجدول النشر!', 'success');
+            U().toast(isSched ? 'تم الرفع والجدولة وإضافته لقائمة «مجدول» وجدول النشر!' : 'تم الرفع وإضافته لجدول النشر!', 'success');
           }
           updateSubmitState(false);
         } catch (err) {
@@ -911,6 +1047,307 @@ window.OswaSections = (() => {
       revokeThumbUrl();
       selectedVideoFile = null;
       selectedThumbFile = null;
+    });
+  }
+
+  /* ========================================================================
+     EDIT ON YOUTUBE MODAL (تعديل بيانات فيديو مجدول على يوتيوب مباشرة)
+     ======================================================================== */
+  function openEditYouTubeModal({ sourceType, id, main }) {
+    const YT = window.OswaYouTube;
+    const state = S().getState();
+    let videoId = '';
+    let initialTitle = '';
+    let initialDesc = '';
+    let initialPublishLocal = '';
+    let existingThumbUrl = '';
+
+    if (sourceType === 'quick') {
+      const rec = (state.quickScheduled || []).find(q => q.id === id);
+      if (!rec || !rec.videoId) return;
+      videoId = rec.videoId;
+      initialTitle = rec.title || '';
+      initialDesc = rec.description || '';
+      initialPublishLocal = rec.publishAtLocal || U().isoToDatetimeLocal(rec.publishAt);
+      existingThumbUrl = rec.thumbnailDataUrl || '';
+    } else {
+      const proj = S().getProject(id);
+      const yt = (proj && proj.publishMeta && proj.publishMeta.youtube) || {};
+      if (!proj || !yt.lastVideoId) return;
+      videoId = yt.lastVideoId;
+      initialTitle = yt.title || (proj.publishMeta && proj.publishMeta.titles && proj.publishMeta.titles[0]) || proj.title || '';
+      initialDesc = yt.description || (proj.publishMeta && proj.publishMeta.description) || '';
+      initialPublishLocal = yt.publishAtLocal || U().isoToDatetimeLocal(yt.lastScheduledIso);
+      existingThumbUrl = yt.thumbnailDataUrl || '';
+    }
+
+    let newThumbFile = null;
+    let newThumbObjectUrl = '';
+
+    function revokeNewThumbUrl() {
+      if (newThumbObjectUrl) {
+        try { URL.revokeObjectURL(newThumbObjectUrl); } catch (_) {}
+        newThumbObjectUrl = '';
+      }
+    }
+
+    openModal('تعديل على يوتيوب', `
+      <div class="stack-md" id="eyt-modal-wrap">
+        <div class="row-between" style="flex-wrap:wrap;gap:6px;">
+          <span class="badge ${sourceType === 'quick' ? 'badge-quick-yt' : 'badge-reel'}">
+            ${sourceType === 'quick' ? 'رفع سريع' : 'مشروع مجدول'}
+          </span>
+          <span class="muted" style="font-size:0.75rem;">معرّف الفيديو: <code style="direction:ltr;">${U().escapeHtml(videoId)}</code></span>
+        </div>
+
+        <div id="eyt-auth-banner"></div>
+
+        <div class="form-group">
+          <label class="form-label" for="eyt-title">عنوان الفيديو</label>
+          <input type="text" class="input input-sm" id="eyt-title" maxlength="100" value="${U().escapeHtml(initialTitle)}" placeholder="عنوان الفيديو على يوتيوب...">
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="eyt-desc">الوصف والهاشتاجات</label>
+          <textarea class="textarea" id="eyt-desc" style="min-height:96px;" placeholder="وصف الفيديو والهاشتاجات...">${U().escapeHtml(initialDesc)}</textarea>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">الصورة المصغرة (Thumbnail)</label>
+          <div id="eyt-thumb-slot"></div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="eyt-publish-at">
+            <span>تاريخ ووقت الجدولة</span>
+            <span class="form-hint">يبقى خاصاً حتى موعد النشر</span>
+          </label>
+          <input type="datetime-local" class="input input-sm input-ltr" id="eyt-publish-at" value="${U().escapeHtml(initialPublishLocal)}">
+        </div>
+
+        <div id="eyt-status-line" class="muted" style="font-size:0.8rem;text-align:center;" hidden></div>
+
+        <button type="button" class="btn btn-primary btn-block btn-wrap" id="eyt-btn-save">
+          حفظ التعديلات على يوتيوب
+        </button>
+      </div>
+    `, (body) => {
+      const authBanner = body.querySelector('#eyt-auth-banner');
+      const thumbSlot = body.querySelector('#eyt-thumb-slot');
+      const titleInput = body.querySelector('#eyt-title');
+      const descInput = body.querySelector('#eyt-desc');
+      const publishInput = body.querySelector('#eyt-publish-at');
+      const statusLine = body.querySelector('#eyt-status-line');
+      const saveBtn = body.querySelector('#eyt-btn-save');
+
+      function updateSaveBtnState(saving = false) {
+        const online = YT ? YT.isOnline() : navigator.onLine !== false;
+        const clientId = YT ? YT.getClientId() : '';
+        const canSave = !saving && online && Boolean(clientId);
+        saveBtn.disabled = !canSave;
+        saveBtn.style.opacity = canSave ? '' : '0.55';
+        saveBtn.style.cursor = canSave ? '' : 'not-allowed';
+        if (!saving) saveBtn.textContent = 'حفظ التعديلات على يوتيوب';
+      }
+
+      function renderAuthBanner() {
+        const online = YT ? YT.isOnline() : navigator.onLine !== false;
+        const clientId = YT ? YT.getClientId() : '';
+        const signedIn = YT ? YT.isSignedIn() : false;
+
+        if (!online) {
+          authBanner.innerHTML = `
+            <div class="yt-notice-box" id="eyt-offline-notice" style="margin-bottom:0;">
+              <strong>وضع أوفلاين:</strong> يلزم اتصال بالإنترنت لحفظ التعديلات على يوتيوب.
+            </div>
+          `;
+        } else if (!clientId) {
+          authBanner.innerHTML = `
+            <div class="yt-notice-box" style="margin-bottom:0;">
+              <div style="margin-bottom:8px;">لم يتم حفظ <strong>Google OAuth Client ID</strong> في الإعدادات بعد.</div>
+              <button type="button" class="btn btn-soft btn-xs" id="eyt-go-settings">فتح إعدادات ربط يوتيوب</button>
+            </div>
+          `;
+          authBanner.querySelector('#eyt-go-settings').addEventListener('click', () => openSettingsModal());
+        } else if (!signedIn) {
+          authBanner.innerHTML = `
+            <div class="yt-notice-box" id="eyt-reauth-notice" style="margin-bottom:0;">
+              <div class="row-between" style="flex-wrap:wrap;gap:8px;">
+                <span>يلزم تسجيل الدخول بحساب يوتيوب بصلاحية التعديل.</span>
+                <button type="button" class="btn btn-primary btn-xs" id="eyt-btn-signin">تجديد الدخول بحساب يوتيوب</button>
+              </div>
+            </div>
+          `;
+          const btn = authBanner.querySelector('#eyt-btn-signin');
+          btn.addEventListener('click', async () => {
+            try {
+              btn.disabled = true;
+              btn.textContent = 'جاري الدخول...';
+              await YT.signIn(clientId, 'consent');
+              U().toast('تم تسجيل الدخول بحساب يوتيوب بنجاح!', 'success');
+              renderAuthBanner();
+              updateSaveBtnState();
+            } catch (err) {
+              btn.disabled = false;
+              btn.textContent = 'تجديد الدخول بحساب يوتيوب';
+              U().toast(err.message || 'تعذّر تسجيل الدخول بحساب يوتيوب', 'error');
+            }
+          });
+        } else {
+          authBanner.innerHTML = `
+            <div class="row-between" style="padding:8px 11px;border-radius:10px;background:var(--success-soft);border:1px solid rgba(27,135,88,0.28);">
+              <span style="font-size:0.8rem;font-weight:700;color:var(--success);">✓ حساب يوتيوب متصل وجاهز للتعديل</span>
+              <button type="button" class="btn btn-secondary btn-xs" id="eyt-btn-reauth-alt">تجديد الجلسة</button>
+            </div>
+          `;
+          authBanner.querySelector('#eyt-btn-reauth-alt').addEventListener('click', async () => {
+            try {
+              await YT.signIn(clientId, 'consent');
+              U().toast('تم تجديد الجلسة بنجاح', 'success');
+            } catch (err) {
+              U().toast(err.message || 'تعذّر تجديد الجلسة', 'error');
+            }
+          });
+        }
+      }
+
+      function renderThumbSlot() {
+        const previewSrc = newThumbFile ? newThumbObjectUrl : existingThumbUrl;
+        thumbSlot.innerHTML = `
+          <div class="stack-sm">
+            ${previewSrc ? `
+              <div class="yt-file-pill" id="eyt-thumb-preview">
+                <img src="${previewSrc}" alt="Thumbnail" style="width:76px;height:43px;object-fit:cover;border-radius:6px;flex-shrink:0;">
+                <div style="min-width:0;flex:1;">
+                  <div class="media-filename">${newThumbFile ? U().escapeHtml(newThumbFile.name) : 'الصورة المصغرة الحالية'}</div>
+                  <span class="muted" style="font-size:0.72rem;">${newThumbFile ? `${U().formatBytes(newThumbFile.size)} • صورة جديدة` : 'يمكنك اختيار صورة جديدة لاستبدالها'}</span>
+                </div>
+                ${newThumbFile ? `<button type="button" class="btn btn-danger btn-xs" id="eyt-thumb-cancel">إلغاء الجديدة</button>` : ''}
+              </div>
+            ` : ''}
+            <label class="upload-drop" style="padding:10px;margin-bottom:0;">
+              <input type="file" id="eyt-thumb-input" accept="image/jpeg,image/png,image/webp,image/*">
+              <strong style="font-size:0.82rem;">${previewSrc ? 'اختيار صورة مصغرة جديدة لاستبدال الحالية' : 'اختيار صورة مصغرة جديدة (اختياري)'}</strong>
+            </label>
+          </div>
+        `;
+        const cancelBtn = thumbSlot.querySelector('#eyt-thumb-cancel');
+        if (cancelBtn) {
+          cancelBtn.addEventListener('click', () => {
+            newThumbFile = null;
+            revokeNewThumbUrl();
+            renderThumbSlot();
+          });
+        }
+        thumbSlot.querySelector('#eyt-thumb-input').addEventListener('change', (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (!file) return;
+          newThumbFile = file;
+          revokeNewThumbUrl();
+          newThumbObjectUrl = URL.createObjectURL(file);
+          renderThumbSlot();
+        });
+      }
+
+      saveBtn.addEventListener('click', async () => {
+        if (!YT) return;
+        const nextTitle = titleInput.value.trim();
+        const nextDesc = descInput.value;
+        const nextPublishLocal = publishInput.value;
+        if (!nextTitle) {
+          U().toast('يرجى إدخال عنوان الفيديو أولاً', 'error');
+          titleInput.focus();
+          return;
+        }
+
+        statusLine.hidden = false;
+        statusLine.textContent = 'جاري الاتصال بيوتيوب...';
+        updateSaveBtnState(true);
+        saveBtn.textContent = 'جاري حفظ التعديلات...';
+
+        try {
+          const res = await YT.updateScheduledVideo({
+            videoId,
+            title: nextTitle,
+            description: nextDesc,
+            publishAtLocal: nextPublishLocal,
+            thumbBlob: newThumbFile,
+            onStage: (msg) => { statusLine.textContent = msg; }
+          });
+
+          const compressedThumb = newThumbFile
+            ? await U().compressImageToDataUrl(newThumbFile, 320, 0.72)
+            : existingThumbUrl;
+
+          // Update localStorage immediately
+          if (sourceType === 'quick') {
+            S().updateQuickScheduled(id, {
+              title: res.title,
+              description: res.description,
+              publishAt: res.publishAtIso || (nextPublishLocal ? YT.toIso8601(nextPublishLocal) : ''),
+              publishAtLocal: nextPublishLocal,
+              thumbnailDataUrl: compressedThumb
+            });
+          } else {
+            const freshProj = S().getProject(id);
+            if (freshProj) {
+              const prevMeta = freshProj.publishMeta || { titles: ['', '', ''], thumbnailIdea: '', description: '', postPublishNote: '' };
+              const nextTitles = [...(prevMeta.titles || ['', '', ''])];
+              nextTitles[0] = res.title;
+              S().updateProject(id, {
+                publishMeta: {
+                  ...prevMeta,
+                  titles: nextTitles,
+                  description: res.description,
+                  youtube: {
+                    ...(prevMeta.youtube || {}),
+                    title: res.title,
+                    description: res.description,
+                    publishAtLocal: nextPublishLocal,
+                    lastScheduledIso: res.publishAtIso || (nextPublishLocal ? YT.toIso8601(nextPublishLocal) : ''),
+                    thumbnailDataUrl: compressedThumb
+                  }
+                }
+              });
+            }
+          }
+
+          // Sync matching entry in Publishing Schedule calendar if present
+          const scheduleList = S().getState().schedule || [];
+          const matchingSch = scheduleList.find(s =>
+            (s.notes && s.notes.includes(videoId)) || (sourceType === 'project' && s.projectId === id)
+          );
+          if (matchingSch) {
+            const newDate = nextPublishLocal ? nextPublishLocal.slice(0, 10) : matchingSch.date;
+            const newTime = nextPublishLocal && nextPublishLocal.length >= 16 ? nextPublishLocal.slice(11, 16) : '';
+            S().updateScheduleItem(matchingSch.id, {
+              date: newDate,
+              title: res.title,
+              notes: `${sourceType === 'quick' ? 'رفع سريع ومجدول على يوتيوب' : 'مجدول تلقائياً على يوتيوب'}${newTime ? ` الساعة ${newTime}` : ''} (ID: ${videoId})`
+            });
+          }
+
+          closeModal();
+          if (res.thumbnailWarning) {
+            U().toast(res.thumbnailWarning, 'info');
+          } else {
+            U().toast('تم حفظ التعديلات على يوتيوب وتحديث القائمة بنجاح!', 'success');
+          }
+          if (main) renderProjects(main);
+        } catch (err) {
+          statusLine.textContent = err.message || 'تعذّر حفظ التعديلات على يوتيوب';
+          U().toast(err.message || 'تعذّر حفظ التعديلات على يوتيوب', 'error');
+          renderAuthBanner();
+          updateSaveBtnState(false);
+        }
+      });
+
+      renderAuthBanner();
+      renderThumbSlot();
+      updateSaveBtnState();
+    }, () => {
+      revokeNewThumbUrl();
+      newThumbFile = null;
     });
   }
 
@@ -1392,7 +1829,7 @@ window.OswaSections = (() => {
             <div class="form-group">
               <label class="form-label" for="set-yt-client-id">Google OAuth Client ID</label>
               <input type="text" class="input input-sm input-ltr" id="set-yt-client-id" value="${U().escapeHtml(settings.youtubeClientId || '')}" placeholder="1234567890-xxxx.apps.googleusercontent.com" style="text-align:left;">
-              <span class="form-hint">يُحفظ محلياً في المتصفح (localStorage) بصلاحية رفع الفيديوهات فقط (youtube.upload).</span>
+              <span class="form-hint">يُحفظ محلياً في المتصفح (localStorage) بصلاحية رفع وتعديل الفيديوهات والصور المصغرة (youtube).</span>
             </div>
             <div class="row-wrap">
               <button type="button" class="btn btn-secondary btn-sm" id="set-yt-save-client">حفظ الـ Client ID</button>

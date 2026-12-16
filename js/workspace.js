@@ -1943,6 +1943,11 @@ window.OswaWorkspace = (() => {
             await reloadMedia();
           }
 
+          // Compress optional thumbnail preview for lightweight localStorage display in Scheduled tab
+          const thumbDataUrl = thumbRec && thumbRec.blob
+            ? await U().compressImageToDataUrl(thumbRec.blob, 320, 0.72)
+            : ((getProject().publishMeta && getProject().publishMeta.youtube && getProject().publishMeta.youtube.thumbnailDataUrl) || '');
+
           // Update project stage to 'scheduled' and persist YouTube scheduling info
           const fresh = getProject();
           const nextMeta = {
@@ -1954,7 +1959,8 @@ window.OswaWorkspace = (() => {
               publishAtLocal,
               autoDeleteVideo: autoDelete,
               lastVideoId: result.videoId,
-              lastScheduledIso: result.publishAtIso
+              lastScheduledIso: result.publishAtIso,
+              thumbnailDataUrl: thumbDataUrl
             }
           };
           S().updateProject(fresh.id, { stage: 'scheduled', publishMeta: nextMeta });

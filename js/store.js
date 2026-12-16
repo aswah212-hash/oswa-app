@@ -268,7 +268,8 @@ window.OswaStore = (() => {
       projects: Array.isArray(parsed && parsed.projects) ? parsed.projects : [],
       ideas: Array.isArray(parsed && parsed.ideas) ? parsed.ideas : [],
       references: Array.isArray(parsed && parsed.references) ? parsed.references : [],
-      schedule: Array.isArray(parsed && parsed.schedule) ? parsed.schedule : []
+      schedule: Array.isArray(parsed && parsed.schedule) ? parsed.schedule : [],
+      quickScheduled: Array.isArray(parsed && parsed.quickScheduled) ? parsed.quickScheduled : []
     };
 
     base.projects = base.projects.map(p => ({
@@ -538,6 +539,46 @@ window.OswaStore = (() => {
     save();
   }
 
+  // Quick-Uploaded Scheduled Videos (lightweight metadata only, no video blob)
+  function addQuickScheduled({ videoId = '', title = '', description = '', publishAt = '', publishAtLocal = '', thumbnailDataUrl = '' }) {
+    const item = {
+      id: window.OswaUtils.uid('qsch'),
+      stage: 'scheduled',
+      quickUpload: true,
+      videoId: String(videoId || '').trim(),
+      title: String(title || 'فيديو مجدول').trim(),
+      description: String(description || ''),
+      publishAt: String(publishAt || ''),
+      publishAtLocal: String(publishAtLocal || ''),
+      thumbnailDataUrl: String(thumbnailDataUrl || ''),
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    };
+    if (!Array.isArray(state.quickScheduled)) state.quickScheduled = [];
+    state.quickScheduled.unshift(item);
+    save();
+    return item;
+  }
+
+  function updateQuickScheduled(id, patch) {
+    if (!Array.isArray(state.quickScheduled)) return null;
+    const idx = state.quickScheduled.findIndex(q => q.id === id);
+    if (idx === -1) return null;
+    state.quickScheduled[idx] = {
+      ...state.quickScheduled[idx],
+      ...patch,
+      updatedAt: Date.now()
+    };
+    save();
+    return state.quickScheduled[idx];
+  }
+
+  function deleteQuickScheduled(id) {
+    if (!Array.isArray(state.quickScheduled)) return;
+    state.quickScheduled = state.quickScheduled.filter(q => q.id !== id);
+    save();
+  }
+
   // Backup Export & Import
   function exportBackupJson() {
     const payload = {
@@ -555,7 +596,8 @@ window.OswaStore = (() => {
         series: state.series,
         projects: state.projects,
         ideas: state.ideas,
-        schedule: state.schedule
+        schedule: state.schedule,
+        quickScheduled: state.quickScheduled || []
       }
     };
     return JSON.stringify(payload, null, 2);
@@ -624,6 +666,9 @@ window.OswaStore = (() => {
     addScheduleItem,
     updateScheduleItem,
     deleteScheduleItem,
+    addQuickScheduled,
+    updateQuickScheduled,
+    deleteQuickScheduled,
     exportBackupJson,
     importBackupJson
   };

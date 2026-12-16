@@ -1729,3 +1729,30 @@ img, video, audio {
   background: rgba(220, 38, 38, 0.1);
   border-color: rgba(220, 38, 38, 0.6);
 }
+
+
+/* Additive Styles — Quick-Scheduled Video Cards & Edit on YouTube Footer */
+.badge-quick-yt {
+  background: rgba(220, 38, 38, 0.14);
+  color: #dc2626;
+}
+
+[data-theme="dark"] .badge-quick-yt {
+  background: rgba(239, 68, 68, 0.18);
+  color: #f87171;
+}
+
+.quick-sched-thumb {
+  width: 96px;
+  height: 56px;
+  border-radius: 10px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  background: #0a101d;
+}
+
+.yt-scheduled-footer {
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}

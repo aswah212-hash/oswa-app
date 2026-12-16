@@ -5,8 +5,8 @@
 
 window.OswaYouTube = (() => {
   const GIS_SRC = 'https://accounts.google.com/gsi/client';
-  const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.upload';
-  const SESSION_KEY = 'oswa_yt_token_session_v1';
+  const YT_SCOPE = 'https://www.googleapis.com/auth/youtube';
+  const SESSION_KEY = 'oswa_yt_token_session_v2';
 
   let gisLoadPromise = null;
   let tokenState = loadSessionToken();
@@ -358,6 +358,152 @@ window.OswaYouTube = (() => {
     };
   }
 
+  async function updateScheduledVideo({
+    videoId,
+    title,
+    description = '',
+    publishAtLocal = '',
+    thumbBlob = null,
+    onStage
+  }) {
+    if (!isOnline()) {
+      throw new Error('لا يوجد اتصال بالإنترنت حالياً. يرجى الاتصال ثم المحاولة مجدداً.');
+    }
+    const clientId = getClientId();
+    if (!clientId) {
+      throw new Error('لم يتم إعداد Google OAuth Client ID في الإعدادات بعد.');
+    }
+    const cleanId = String(videoId || '').trim();
+    if (!cleanId) {
+      throw new Error('معرّف الفيديو (videoId) غير متوفر.');
+    }
+    const cleanTitle = String(title || '').trim();
+    if (!cleanTitle) {
+      throw new Error('يرجى إدخال عنوان الفيديو قبل الحفظ.');
+    }
+    const publishAtIso = publishAtLocal ? toIso8601(publishAtLocal) : '';
+    if (publishAtLocal && !publishAtIso) {
+      throw new Error('تاريخ ووقت الجدولة غير صالحين.');
+    }
+
+    let token = getAccessToken();
+    if (!token) {
+      if (typeof onStage === 'function') onStage('جاري تسجيل الدخول بحساب يوتيوب...');
+      token = await signIn(clientId, '');
+    }
+
+    // 1. GET current video metadata to preserve categoryId & required fields
+    if (typeof onStage === 'function') onStage('جاري جلب بيانات الفيديو الحالية من يوتيوب...');
+    const getUrl = `https://www.googleapis.com/youtube/v3/videos?part=snippet,status&id=${encodeURIComponent(cleanId)}`;
+    const getRes = await fetch(getUrl, {
+      method: 'GET',
+      headers: {
+        'Authorization': `Bearer ${token}`
+      }
+    });
+
+    if (getRes.status === 401 || getRes.status === 403) {
+      clearSessionToken();
+      throw new Error('يلزم تجديد تسجيل الدخول بحساب يوتيوب بصلاحية التعديل ثم المحاولة مجدداً.');
+    }
+    if (!getRes.ok) {
+      const errText = await getRes.text().catch(() => '');
+      throw new Error(extractErrorMessage(errText, `تعذّر جلب بيانات الفيديو من يوتيوب (HTTP ${getRes.status})`));
+    }
+
+    const getData = await getRes.json().catch(() => ({}));
+    const existingItem = Array.isArray(getData.items) && getData.items[0] ? getData.items[0] : null;
+    if (!existingItem) {
+      throw new Error('لم يتم العثور على هذا الفيديو في قناتك على يوتيوب.');
+    }
+
+    const existingSnippet = existingItem.snippet || {};
+    const existingStatus = existingItem.status || {};
+
+    // Build clean writable snippet preserving categoryId & optional fields
+    const updatedSnippet = {
+      title: cleanTitle.slice(0, 100),
+      description: String(description || '').slice(0, 5000),
+      categoryId: existingSnippet.categoryId || '22'
+    };
+    if (Array.isArray(existingSnippet.tags)) updatedSnippet.tags = existingSnippet.tags;
+    if (existingSnippet.defaultLanguage) updatedSnippet.defaultLanguage = existingSnippet.defaultLanguage;
+    if (existingSnippet.defaultAudioLanguage) updatedSnippet.defaultAudioLanguage = existingSnippet.defaultAudioLanguage;
+
+    // Build clean writable status keeping privacyStatus: "private" while scheduled
+    const updatedStatus = {
+      privacyStatus: publishAtIso ? 'private' : (existingStatus.privacyStatus || 'private')
+    };
+    if (publishAtIso) {
+      updatedStatus.publishAt = publishAtIso;
+    } else if (existingStatus.publishAt) {
+      updatedStatus.publishAt = existingStatus.publishAt;
+    }
+    if (typeof existingStatus.selfDeclaredMadeForKids === 'boolean') {
+      updatedStatus.selfDeclaredMadeForKids = existingStatus.selfDeclaredMadeForKids;
+    }
+    if (typeof existingStatus.embeddable === 'boolean') {
+      updatedStatus.embeddable = existingStatus.embeddable;
+    }
+    if (existingStatus.license) {
+      updatedStatus.license = existingStatus.license;
+    }
+    if (typeof existingStatus.publicStatsViewable === 'boolean') {
+      updatedStatus.publicStatsViewable = existingStatus.publicStatsViewable;
+    }
+
+    // 2. PUT updated snippet & status to YouTube Data API v3
+    if (typeof onStage === 'function') onStage('جاري حفظ التعديلات على يوتيوب...');
+    const putRes = await fetch(
+      'https://www.googleapis.com/youtube/v3/videos?part=snippet,status',
+      {
+        method: 'PUT',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json; charset=UTF-8'
+        },
+        body: JSON.stringify({
+          id: cleanId,
+          snippet: updatedSnippet,
+          status: updatedStatus
+        })
+      }
+    );
+
+    if (putRes.status === 401 || putRes.status === 403) {
+      clearSessionToken();
+      throw new Error('انتهت صلاحية الجلسة أو الصلاحيات — يرجى تجديد الدخول بحساب يوتيوب ثم المحاولة.');
+    }
+    if (!putRes.ok) {
+      const errText = await putRes.text().catch(() => '');
+      throw new Error(extractErrorMessage(errText, `فشل تحديث بيانات الفيديو على يوتيوب (HTTP ${putRes.status})`));
+    }
+
+    // 3. Optional new Thumbnail upload
+    let thumbnailUploaded = false;
+    let thumbnailWarning = '';
+    if (thumbBlob) {
+      if (typeof onStage === 'function') onStage('جاري رفع الصورة المصغرة الجديدة...');
+      try {
+        await uploadThumbnail(cleanId, thumbBlob, token);
+        thumbnailUploaded = true;
+      } catch (err) {
+        thumbnailWarning = `تم حفظ تعديلات الفيديو، لكن تعذّر تحديث الصورة المصغرة (${err.message}).`;
+      }
+    }
+
+    if (typeof onStage === 'function') onStage('تم حفظ التعديلات على يوتيوب بنجاح!');
+
+    return {
+      videoId: cleanId,
+      title: updatedSnippet.title,
+      description: updatedSnippet.description,
+      publishAtIso: updatedStatus.publishAt || '',
+      thumbnailUploaded,
+      thumbnailWarning
+    };
+  }
+
   return {
     YT_SCOPE,
     isOnline,
@@ -368,6 +514,7 @@ window.OswaYouTube = (() => {
     signOut,
     toIso8601,
     defaultFutureDatetimeLocal,
-    uploadAndSchedule
+    uploadAndSchedule,
+    updateScheduledVideo
   };
 })();

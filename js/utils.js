@@ -261,6 +261,74 @@ window.OswaUtils = (() => {
     }, 2200);
   }
 
+  function isoToDatetimeLocal(isoOrLocal) {
+    if (!isoOrLocal) return '';
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(String(isoOrLocal).trim())) {
+      return String(isoOrLocal).trim();
+    }
+    const d = new Date(isoOrLocal);
+    if (Number.isNaN(d.getTime())) return '';
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return `${y}-${m}-${day}T${hh}:${mm}`;
+  }
+
+  function formatDateTimeAr(isoOrLocal) {
+    if (!isoOrLocal) return '';
+    const d = new Date(isoOrLocal);
+    if (Number.isNaN(d.getTime())) return String(isoOrLocal);
+    try {
+      return new Intl.DateTimeFormat('ar-EG', {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit'
+      }).format(d);
+    } catch (_) {
+      return d.toLocaleString();
+    }
+  }
+
+  function compressImageToDataUrl(fileOrBlob, maxWidth = 320, quality = 0.72) {
+    return new Promise((resolve) => {
+      if (!fileOrBlob) {
+        resolve('');
+        return;
+      }
+      const url = URL.createObjectURL(fileOrBlob);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const origW = img.naturalWidth || img.width || maxWidth;
+          const origH = img.naturalHeight || img.height || Math.round(maxWidth * 9 / 16);
+          const scale = origW > maxWidth ? (maxWidth / origW) : 1;
+          const targetW = Math.max(1, Math.round(origW * scale));
+          const targetH = Math.max(1, Math.round(origH * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = targetW;
+          canvas.height = targetH;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, targetW, targetH);
+          const dataUrl = canvas.toDataURL('image/jpeg', quality);
+          URL.revokeObjectURL(url);
+          resolve(dataUrl || '');
+        } catch (_) {
+          URL.revokeObjectURL(url);
+          resolve('');
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        resolve('');
+      };
+      img.src = url;
+    });
+  }
+
   return {
     uid,
     escapeHtml,
@@ -274,6 +342,9 @@ window.OswaUtils = (() => {
     formatBytes,
     todayIso,
     formatDateAr,
+    isoToDatetimeLocal,
+    formatDateTimeAr,
+    compressImageToDataUrl,
     sanitizeFilename,
     copyToClipboard,
     downloadBlob,

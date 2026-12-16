@@ -135,7 +135,7 @@ window.OswaApp = (() => {
   document.addEventListener('DOMContentLoaded', init);
 
   return {
-    APP_VERSION: '1.2.0',
+    APP_VERSION: '1.2.1',
     navigate,
     openWorkspace,
     applyTheme,
